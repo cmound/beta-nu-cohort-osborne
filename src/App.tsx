@@ -2097,13 +2097,16 @@ function useCurrentCohortAccess(
 
   const sharedRealmMembers =
     useLiveQuery(
-      () =>
-        db.members
-          .where('realmId')
-          .equals(
+      async () => {
+        const members =
+          await db.members.toArray()
+
+        return members.filter(
+          (member) =>
+            member.realmId ===
             BETA_NU_SHARED_REALM_ID,
-          )
-          .toArray(),
+        )
+      },
       [],
     )
 
@@ -15951,13 +15954,16 @@ function FacilitatorPlannerPage({
 
   const facilitatorPlannerRealmMembers =
     useLiveQuery(
-      () =>
-        db.members
-          .where('realmId')
-          .equals(
+      async () => {
+        const members =
+          await db.members.toArray()
+
+        return members.filter(
+          (member) =>
+            member.realmId ===
             BETA_NU_SHARED_REALM_ID,
-          )
-          .toArray(),
+        )
+      },
       [],
     )
 
@@ -48409,13 +48415,15 @@ function AdminPage({
     let createdInviteCount = 0
 
     try {
+      const latestMembers =
+        await db.members.toArray()
+
       const latestRealmMembers =
-        await db.members
-          .where('realmId')
-          .equals(
+        latestMembers.filter(
+          (member) =>
+            member.realmId ===
             BETA_NU_SHARED_REALM_ID,
-          )
-          .toArray()
+        )
 
       const existingMemberIdentifiers =
         new Set<string>()
@@ -50208,15 +50216,10 @@ function App() {
       })
 
       const [
-        sharedMembers,
+        allMembers,
         sharedCohortContacts,
       ] = await Promise.all([
-        db.members
-          .where('realmId')
-          .equals(
-            BETA_NU_SHARED_REALM_ID,
-          )
-          .toArray(),
+        db.members.toArray(),
         db.cohortContacts
           .where('realmId')
           .equals(
@@ -50228,6 +50231,13 @@ function App() {
       if (isCancelled) {
         return
       }
+
+      const sharedMembers =
+        allMembers.filter(
+          (member) =>
+            member.realmId ===
+            BETA_NU_SHARED_REALM_ID,
+        )
 
       const manualAccessMembers =
         readStoredAdminCohortAccessManualMembers()
