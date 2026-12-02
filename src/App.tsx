@@ -51579,16 +51579,7 @@ function App() {
     void {
     setIsAdminAccessTrayOpen(false)
 
-    const currentUserId =
-      db.cloud.currentUserId
-        .trim()
-        .toLowerCase()
-
-    if (
-      currentUserId !==
-      BETA_NU_OWNER_USER_ID
-        .toLowerCase()
-    ) {
+    if (!currentCohortAccess.isOwner) {
       return
     }
 
@@ -51614,16 +51605,7 @@ function App() {
   ): Promise<void> {
     event.preventDefault()
 
-    const currentUserId =
-      db.cloud.currentUserId
-        .trim()
-        .toLowerCase()
-
-    if (
-      currentUserId !==
-      BETA_NU_OWNER_USER_ID
-        .toLowerCase()
-    ) {
+    if (!currentCohortAccess.isOwner) {
       setAdminLoginError(
         'Admin access is available only to the owner.',
       )
@@ -56238,11 +56220,7 @@ function App() {
               path="/admin"
               element={
                 isAdminUnlocked &&
-                  db.cloud.currentUserId
-                    .trim()
-                    .toLowerCase() ===
-                  BETA_NU_OWNER_USER_ID
-                    .toLowerCase() ? (
+                  currentCohortAccess.isOwner ? (
                   <AdminPage
                     contacts={
                       contacts
