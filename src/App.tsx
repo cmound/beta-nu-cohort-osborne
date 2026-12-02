@@ -800,6 +800,9 @@ interface AdminPageProps {
 
   readonly contactStatuses:
   Readonly<CohortContactStatusState>
+
+  readonly isCloudAccessReady:
+  boolean
 }
 
 type AdminCohortAccessRole =
@@ -13359,23 +13362,23 @@ function CohortDatesRolesPage({
                     .join(' ')
 
                   return (
-                  <tr
-                    key={summary.name}
-                    className={
-                      rowClassName ||
-                      undefined
-                    }
-                  >
-                    <td>
-                      {summary.name}
-                    </td>
-                    <td>{summary.facilitator}</td>
-                    <td>{summary.communityBuilder}</td>
-                    <td>{summary.recorder}</td>
-                    <td>{summary.timeKeeper}</td>
-                    <td>{summary.processObserver}</td>
-                    <td>{summary.total}</td>
-                  </tr>
+                    <tr
+                      key={summary.name}
+                      className={
+                        rowClassName ||
+                        undefined
+                      }
+                    >
+                      <td>
+                        {summary.name}
+                      </td>
+                      <td>{summary.facilitator}</td>
+                      <td>{summary.communityBuilder}</td>
+                      <td>{summary.recorder}</td>
+                      <td>{summary.timeKeeper}</td>
+                      <td>{summary.processObserver}</td>
+                      <td>{summary.total}</td>
+                    </tr>
                   )
                 })}
               </tbody>
@@ -16033,7 +16036,7 @@ function FacilitatorPlannerPage({
       currentCohortAccess.isOwner ||
       currentCohortAccess.isActiveMember ||
       currentFacilitatorRealmMember !==
-        undefined ||
+      undefined ||
       facilitatorAgendaPermissions
         .add('facilitatorAgendas') ||
       facilitatorAgendaPermissions
@@ -33305,127 +33308,127 @@ function CohortGroupAssignmentsPage({
     return scheduleStateSynchronization(() => {
       setGroupAssignmentState(
         (currentState) => {
-        if (
-          currentState.groups.length ===
-          0 &&
-          currentState
-            .excludedStudentIds
-            .every((studentId) =>
-              activeStudentIds.has(
-                studentId,
-              ),
-            )
-        ) {
-          return currentState
-        }
-
-        const sanitizedExcludedIds =
-          currentState
-            .excludedStudentIds
-            .filter((studentId) =>
-              activeStudentIds.has(
-                studentId,
-              ),
-            )
-
-        const excludedIds =
-          new Set(
-            sanitizedExcludedIds,
-          )
-
-        const participatingIds =
-          new Set(
-            [...activeStudentIds].filter(
-              (studentId) =>
-                !excludedIds.has(
+          if (
+            currentState.groups.length ===
+            0 &&
+            currentState
+              .excludedStudentIds
+              .every((studentId) =>
+                activeStudentIds.has(
                   studentId,
                 ),
-            ),
-          )
+              )
+          ) {
+            return currentState
+          }
 
-        let membershipChanged =
-          sanitizedExcludedIds.length !==
-          currentState
-            .excludedStudentIds.length
+          const sanitizedExcludedIds =
+            currentState
+              .excludedStudentIds
+              .filter((studentId) =>
+                activeStudentIds.has(
+                  studentId,
+                ),
+              )
 
-        const sanitizedGroups =
-          currentState.groups.map(
-            (group) => {
-              const participantMemberIds =
-                group.memberIds.filter(
-                  (memberId) =>
-                    participatingIds.has(
-                      memberId,
-                    ),
-                )
+          const excludedIds =
+            new Set(
+              sanitizedExcludedIds,
+            )
 
-              if (
-                participantMemberIds.length !==
-                group.memberIds.length
-              ) {
-                membershipChanged = true
-              }
+          const participatingIds =
+            new Set(
+              [...activeStudentIds].filter(
+                (studentId) =>
+                  !excludedIds.has(
+                    studentId,
+                  ),
+              ),
+            )
 
-              return {
-                ...group,
-                memberIds:
-                  participantMemberIds,
-              }
-            },
-          )
+          let membershipChanged =
+            sanitizedExcludedIds.length !==
+            currentState
+              .excludedStudentIds.length
 
-        const targetTotal =
-          sanitizedGroups.reduce(
-            (total, group) =>
-              total +
-              group.targetSize,
-            0,
-          )
+          const sanitizedGroups =
+            currentState.groups.map(
+              (group) => {
+                const participantMemberIds =
+                  group.memberIds.filter(
+                    (memberId) =>
+                      participatingIds.has(
+                        memberId,
+                      ),
+                  )
 
-        const targetsAreValid =
-          targetTotal ===
-          participatingIds.size &&
-          sanitizedGroups.every(
-            (group) =>
-              Number.isInteger(
+                if (
+                  participantMemberIds.length !==
+                  group.memberIds.length
+                ) {
+                  membershipChanged = true
+                }
+
+                return {
+                  ...group,
+                  memberIds:
+                    participantMemberIds,
+                }
+              },
+            )
+
+          const targetTotal =
+            sanitizedGroups.reduce(
+              (total, group) =>
+                total +
                 group.targetSize,
-              ) &&
-              group.targetSize >=
-              group.memberIds.length,
-          )
+              0,
+            )
 
-        if (
-          !membershipChanged &&
-          targetsAreValid
-        ) {
-          return currentState
-        }
-
-        const recalculatedTargets =
-          calculateBalancedCohortGroupTargets(
-            participatingIds.size,
-            sanitizedGroups.map(
+          const targetsAreValid =
+            targetTotal ===
+            participatingIds.size &&
+            sanitizedGroups.every(
               (group) =>
+                Number.isInteger(
+                  group.targetSize,
+                ) &&
+                group.targetSize >=
                 group.memberIds.length,
-            ),
-          )
+            )
 
-        return {
-          ...currentState,
-          excludedStudentIds:
-            sanitizedExcludedIds,
-          groups:
-            sanitizedGroups.map(
-              (group, groupIndex) => ({
-                ...group,
-                targetSize:
-                  recalculatedTargets[
-                  groupIndex
-                  ] ?? 0,
-              }),
-            ),
-        }
-      },
+          if (
+            !membershipChanged &&
+            targetsAreValid
+          ) {
+            return currentState
+          }
+
+          const recalculatedTargets =
+            calculateBalancedCohortGroupTargets(
+              participatingIds.size,
+              sanitizedGroups.map(
+                (group) =>
+                  group.memberIds.length,
+              ),
+            )
+
+          return {
+            ...currentState,
+            excludedStudentIds:
+              sanitizedExcludedIds,
+            groups:
+              sanitizedGroups.map(
+                (group, groupIndex) => ({
+                  ...group,
+                  targetSize:
+                    recalculatedTargets[
+                    groupIndex
+                    ] ?? 0,
+                }),
+              ),
+          }
+        },
       )
     })
   }, [
@@ -34808,7 +34811,7 @@ function CoursePage({
     if (
       studentProgressSelection !== null &&
       studentProgressSelection.courseCode ===
-        (courseCode?.trim() ?? '')
+      (courseCode?.trim() ?? '')
     ) {
       if (!dialog.open) {
         dialog.showModal()
@@ -35438,131 +35441,131 @@ function CoursePage({
       courseProgressTableFrameRef.current
 
     const resetFrame = window.requestAnimationFrame(() => {
-    window.scrollTo({
-      top: 0,
-      left: 0,
-      behavior: 'auto',
-    })
-
-    const progressTableFrame =
-      courseProgressTableFrameRef.current
-
-    if (
-      progressTableFrame !== null
-    ) {
-      progressTableFrame.scrollTo({
+      window.scrollTo({
         top: 0,
         left: 0,
         behavior: 'auto',
       })
-    }
 
-    setStudentProgressSelection(null)
+      const progressTableFrame =
+        courseProgressTableFrameRef.current
 
-    setIsAssignmentModalOpen(
-      false,
-    )
+      if (
+        progressTableFrame !== null
+      ) {
+        progressTableFrame.scrollTo({
+          top: 0,
+          left: 0,
+          behavior: 'auto',
+        })
+      }
 
-    setIsCourseAssignmentsExpanded(
-      false,
-    )
+      setStudentProgressSelection(null)
 
-    setCollapsedCourseAssignmentsHeight(
-      null,
-    )
+      setIsAssignmentModalOpen(
+        false,
+      )
 
-    setIsCourseAssignmentsOverflowing(
-      false,
-    )
+      setIsCourseAssignmentsExpanded(
+        false,
+      )
 
-    setAssignmentForms([
-      createEmptyCourseAssignmentFormState(),
-    ])
+      setCollapsedCourseAssignmentsHeight(
+        null,
+      )
 
-    setAssignmentFormError('')
+      setIsCourseAssignmentsOverflowing(
+        false,
+      )
 
-    setSelectedAssignmentId(
-      null,
-    )
+      setAssignmentForms([
+        createEmptyCourseAssignmentFormState(),
+      ])
 
-    setIsAssignmentDeleteMode(
-      false,
-    )
+      setAssignmentFormError('')
 
-    setSelectedAssignmentIds(
-      [],
-    )
+      setSelectedAssignmentId(
+        null,
+      )
 
-    setDraggedCourseAssignmentId(
-      null,
-    )
+      setIsAssignmentDeleteMode(
+        false,
+      )
 
-    setDragOverCourseAssignmentId(
-      null,
-    )
+      setSelectedAssignmentIds(
+        [],
+      )
 
-    setIsWebinarDeleteMode(
-      false,
-    )
+      setDraggedCourseAssignmentId(
+        null,
+      )
 
-    setSelectedWebinarIds(
-      [],
-    )
+      setDragOverCourseAssignmentId(
+        null,
+      )
 
-    setCourseLayoutEditorSection(
-      null,
-    )
+      setIsWebinarDeleteMode(
+        false,
+      )
 
-    setIsCourseResourcesOpen(
-      false,
-    )
+      setSelectedWebinarIds(
+        [],
+      )
 
-    setCourseResourceSearch(
-      '',
-    )
+      setCourseLayoutEditorSection(
+        null,
+      )
 
-    setOpenCourseResourceFolderId(
-      null,
-    )
+      setIsCourseResourcesOpen(
+        false,
+      )
 
-    setCourseResourceUploadDestination(
-      '',
-    )
+      setCourseResourceSearch(
+        '',
+      )
 
-    setIsCourseResourceUploadDestinationOpen(
-      false,
-    )
+      setOpenCourseResourceFolderId(
+        null,
+      )
 
-    setIsCourseResourceDeleteMode(
-      false,
-    )
+      setCourseResourceUploadDestination(
+        '',
+      )
 
-    setCourseResourceDeleteScopeId(
-      null,
-    )
+      setIsCourseResourceUploadDestinationOpen(
+        false,
+      )
 
-    setSelectedCourseResourceIds(
-      [],
-    )
+      setIsCourseResourceDeleteMode(
+        false,
+      )
 
-    webinarRequirementRefs.current =
-      {}
+      setCourseResourceDeleteScopeId(
+        null,
+      )
 
-    setOpenWebinarRequirementId(
-      null,
-    )
+      setSelectedCourseResourceIds(
+        [],
+      )
 
-    professorEditBaselineRef.current =
-      null
+      webinarRequirementRefs.current =
+        {}
 
-    professorAutoFillRef.current =
-      false
+      setOpenWebinarRequirementId(
+        null,
+      )
 
-    professorInitialEntryRecordIdRef.current =
-      null
+      professorEditBaselineRef.current =
+        null
 
-    professorNameBeforeEditRef.current =
-      ''
+      professorAutoFillRef.current =
+        false
+
+      professorInitialEntryRecordIdRef.current =
+        null
+
+      professorNameBeforeEditRef.current =
+        ''
     })
 
     return () => {
@@ -47091,6 +47094,7 @@ async function hashAdminPin(
 function AdminPage({
   contacts,
   contactStatuses,
+  isCloudAccessReady,
 }: AdminPageProps) {
   const [
     archives,
@@ -47224,9 +47228,10 @@ function AdminPage({
     useLiveQuery(
       async () => {
         if (
-          !isCohortAccessOwner
+          !isCohortAccessOwner ||
+          !isCloudAccessReady
         ) {
-          return []
+          return undefined
         }
 
         const members =
@@ -47240,8 +47245,8 @@ function AdminPage({
       },
       [
         isCohortAccessOwner,
+        isCloudAccessReady,
       ],
-      [],
     )
 
   const activeCohortContacts =
@@ -49766,7 +49771,7 @@ function AdminPage({
                             {
                               accessStatus ===
                                 'Owner' ||
-                              matchingMemberId !==
+                                matchingMemberId !==
                                 undefined
                                 ? displayEmail
                                 : (
@@ -50177,24 +50182,24 @@ function App() {
         )
       }
 
-      setIsCloudAccessReady(true)
-      setCloudAccessError('')
+      setIsCloudAccessReady(false)
 
-      void db.cloud.sync({
+      await db.cloud.sync({
         purpose: 'pull',
-        wait: false,
-      }).catch((error: unknown) => {
-        console.error(
-          'Unable to start the Dexie Cloud refresh.',
-          error,
-        )
+        wait: true,
       })
+
+      if (isCancelled) {
+        return
+      }
 
       if (
         currentUserId !==
         BETA_NU_OWNER_USER_ID
           .toLowerCase()
       ) {
+        setCloudAccessError('')
+        setIsCloudAccessReady(true)
         return
       }
 
@@ -50410,7 +50415,7 @@ function App() {
               matchingContact !== undefined
                 ? contactIsActive
                 : manualAccessMember !==
-                  undefined
+                undefined
 
             if (
               matchingContact === undefined &&
@@ -50463,7 +50468,7 @@ function App() {
 
             const hasDirectPermissions =
               member.permissions !==
-                undefined &&
+              undefined &&
               Object.keys(
                 member.permissions,
               ).length > 0
@@ -50515,6 +50520,11 @@ function App() {
         purpose: 'pull',
         wait: true,
       })
+
+      if (!isCancelled) {
+        setCloudAccessError('')
+        setIsCloudAccessReady(true)
+      }
     }
 
     void initializeCloudAccess()
@@ -56243,6 +56253,9 @@ function App() {
                     }
                     contactStatuses={
                       contactStatuses
+                    }
+                    isCloudAccessReady={
+                      isCloudAccessReady
                     }
                   />
                 ) : (
