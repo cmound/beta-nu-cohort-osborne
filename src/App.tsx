@@ -2128,19 +2128,30 @@ function useCurrentCohortAccess(
 
   const currentMember =
     (sharedRealmMembers ?? []).find(
-      (member) =>
-        normalizeCohortAccessIdentity(
-          member.userId,
-        ) === currentUserId,
+      (member) => {
+        const memberUserId =
+          normalizeCohortAccessIdentity(
+            member.userId,
+          )
+
+        const memberEmail =
+          normalizeCohortAccessIdentity(
+            member.email,
+          )
+
+        return (
+          memberUserId === currentUserId ||
+          memberEmail === currentUserId
+        )
+      },
     )
 
   if (
     currentMember === undefined ||
     currentMember.roles
       ?.includes(
-        BETA_NU_COHORT_MEMBER_ROLE,
-      ) !==
-    true
+        BETA_NU_COHORT_VIEWER_ROLE,
+      ) === true
   ) {
     return {
       currentUserId,
@@ -12482,6 +12493,7 @@ function CohortDatesRolesPage({
     currentCohortAccess.isOwner
 
   const canEditCohortMeetingRoles =
+    currentCohortAccess.isOwner ||
     currentCohortAccess.isActiveMember
 
   useEffect(() => {
@@ -53595,6 +53607,7 @@ function App() {
     value: string,
   ): void {
     if (
+      !currentCohortAccess.isOwner &&
       !currentCohortAccess.isActiveMember
     ) {
       return
