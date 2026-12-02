@@ -800,9 +800,6 @@ interface AdminPageProps {
 
   readonly contactStatuses:
   Readonly<CohortContactStatusState>
-
-  readonly isCloudAccessReady:
-  boolean
 }
 
 type AdminCohortAccessRole =
@@ -2100,16 +2097,13 @@ function useCurrentCohortAccess(
 
   const sharedRealmMembers =
     useLiveQuery(
-      async () => {
-        const members =
-          await db.members.toArray()
-
-        return members.filter(
-          (member) =>
-            member.realmId ===
+      () =>
+        db.members
+          .where('realmId')
+          .equals(
             BETA_NU_SHARED_REALM_ID,
-        )
-      },
+          )
+          .toArray(),
       [],
     )
 
@@ -15957,16 +15951,13 @@ function FacilitatorPlannerPage({
 
   const facilitatorPlannerRealmMembers =
     useLiveQuery(
-      async () => {
-        const members =
-          await db.members.toArray()
-
-        return members.filter(
-          (member) =>
-            member.realmId ===
+      () =>
+        db.members
+          .where('realmId')
+          .equals(
             BETA_NU_SHARED_REALM_ID,
-        )
-      },
+          )
+          .toArray(),
       [],
     )
 
@@ -47094,7 +47085,6 @@ async function hashAdminPin(
 function AdminPage({
   contacts,
   contactStatuses,
-  isCloudAccessReady,
 }: AdminPageProps) {
   const [
     archives,
@@ -47226,27 +47216,14 @@ function AdminPage({
 
   const sharedRealmMembers =
     useLiveQuery(
-      async () => {
-        if (
-          !isCohortAccessOwner ||
-          !isCloudAccessReady
-        ) {
-          return undefined
-        }
-
-        const members =
-          await db.members.toArray()
-
-        return members.filter(
-          (member) =>
-            member.realmId ===
+      () =>
+        db.members
+          .where('realmId')
+          .equals(
             BETA_NU_SHARED_REALM_ID,
-        )
-      },
-      [
-        isCohortAccessOwner,
-        isCloudAccessReady,
-      ],
+          )
+          .toArray(),
+      [],
     )
 
   const activeCohortContacts =
@@ -48420,15 +48397,13 @@ function AdminPage({
     let createdInviteCount = 0
 
     try {
-      const latestMembers =
-        await db.members.toArray()
-
       const latestRealmMembers =
-        latestMembers.filter(
-          (member) =>
-            member.realmId ===
+        await db.members
+          .where('realmId')
+          .equals(
             BETA_NU_SHARED_REALM_ID,
-        )
+          )
+          .toArray()
 
       const existingMemberIdentifiers =
         new Set<string>()
@@ -50220,10 +50195,15 @@ function App() {
       })
 
       const [
-        allMembers,
+        sharedMembers,
         sharedCohortContacts,
       ] = await Promise.all([
-        db.members.toArray(),
+        db.members
+          .where('realmId')
+          .equals(
+            BETA_NU_SHARED_REALM_ID,
+          )
+          .toArray(),
         db.cohortContacts
           .where('realmId')
           .equals(
@@ -50235,13 +50215,6 @@ function App() {
       if (isCancelled) {
         return
       }
-
-      const sharedMembers =
-        allMembers.filter(
-          (member) =>
-            member.realmId ===
-            BETA_NU_SHARED_REALM_ID,
-        )
 
       const manualAccessMembers =
         readStoredAdminCohortAccessManualMembers()
@@ -56250,9 +56223,6 @@ function App() {
                     }
                     contactStatuses={
                       contactStatuses
-                    }
-                    isCloudAccessReady={
-                      isCloudAccessReady
                     }
                   />
                 ) : (
