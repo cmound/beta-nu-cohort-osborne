@@ -43,7 +43,10 @@ import { Workbook } from 'exceljs'
 import type {
   Table as DexieTable,
 } from 'dexie'
-import { useLiveQuery } from 'dexie-react-hooks'
+import {
+  useLiveQuery,
+  usePermissions,
+} from 'dexie-react-hooks'
 import {
   db,
   type CloudAcademicPlanRecord,
@@ -12483,18 +12486,47 @@ function CohortDatesRolesPage({
   const [newMeeting, setNewMeeting] = useState(createEmptyMeetingForm)
   const [meetingFormError, setMeetingFormError] = useState('')
 
-  const currentCohortAccess =
-    useCurrentCohortAccess(
-      contacts,
-      contactStatuses,
+  const cloudMeetingPermissionTarget =
+    useLiveQuery(
+      () =>
+        db.cohortMeetings
+          .where('realmId')
+          .equals(
+            BETA_NU_SHARED_REALM_ID,
+          )
+          .first(),
+      [],
+    )
+
+  const meetingPermissionTarget =
+    cloudMeetingPermissionTarget ??
+    createCloudCohortMeetingRecord(
+      meetings[0] ?? {
+        id: 'cohort-meeting-permission-probe',
+        year: 'Year 1',
+        date: '',
+        term: '',
+        meetingNumber: '',
+        facilitator: '',
+        communityBuilder: '',
+        recorder: '',
+        timeKeeper: '',
+        processObserver: '',
+      },
+    )
+
+  const cohortMeetingPermissions =
+    usePermissions(
+      db,
+      'cohortMeetings',
+      meetingPermissionTarget,
     )
 
   const isCohortMeetingsOwner =
-    currentCohortAccess.isOwner
-
-  const canEditCohortMeetingRoles =
-    currentCohortAccess.isOwner ||
-    currentCohortAccess.isActiveMember
+    cohortMeetingPermissions
+      .add('cohortMeetings') ||
+    cohortMeetingPermissions
+      .delete()
 
   useEffect(() => {
     const timerId = window.setInterval(() => {
@@ -12719,7 +12751,8 @@ function CohortDatesRolesPage({
           defaultValue={value}
           title={title}
           readOnly={
-            !canEditCohortMeetingRoles
+            !cohortMeetingPermissions
+              .update(roleField)
           }
           onBlur={(event) => {
             const nextValue =
@@ -53606,13 +53639,6 @@ function App() {
     roleField: CohortMeetingRoleField,
     value: string,
   ): void {
-    if (
-      !currentCohortAccess.isOwner &&
-      !currentCohortAccess.isActiveMember
-    ) {
-      return
-    }
-
     let cloudUpdate:
       Partial<CloudCohortMeetingRecord>
 
