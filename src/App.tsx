@@ -1885,7 +1885,6 @@ function isCohortPresenceActive(
 }
 
 const COHORT_CONTACT_EDIT_FIELDS = [
-  'name',
   'timeZone',
   'phoneDigits',
   'email',
@@ -2108,30 +2107,45 @@ function useCurrentCohortAccess(
       [],
     )
 
+  const cloudMeetingPermissionTarget =
+    useLiveQuery(
+      () =>
+        db.cohortMeetings
+          .where('realmId')
+          .equals(
+            BETA_NU_SHARED_REALM_ID,
+          )
+          .first(),
+      [],
+    )
+
+  const meetingPermissionTarget =
+    cloudMeetingPermissionTarget ??
+    createCloudCohortMeetingRecord({
+      id: 'cohort-access-permission-probe',
+      year: 'Year 1',
+      date: '',
+      term: '',
+      meetingNumber: '',
+      facilitator: '',
+      communityBuilder: '',
+      recorder: '',
+      timeKeeper: '',
+      processObserver: '',
+    })
+
+  const cohortPermissions =
+    usePermissions(
+      db,
+      'cohortMeetings',
+      meetingPermissionTarget,
+    )
+
   const isOwner =
-    currentUserId ===
-    BETA_NU_OWNER_USER_ID
-      .toLowerCase()
-
-  if (isOwner) {
-    const ownerContact =
-      contacts.find(
-        (contact) =>
-          normalizeCohortAccessIdentity(
-            contact.email,
-          ) === currentUserId,
-      )
-
-    return {
-      currentUserId,
-      isOwner: true,
-      isActiveMember: true,
-      contactId:
-        ownerContact?.id ?? null,
-      contactName:
-        ownerContact?.name ?? null,
-    }
-  }
+    cohortPermissions
+      .add('cohortMeetings') ||
+    cohortPermissions
+      .delete()
 
   const currentMember =
     (sharedRealmMembers ?? []).find(
@@ -2152,6 +2166,30 @@ function useCurrentCohortAccess(
         )
       },
     )
+
+  if (isOwner) {
+    const ownerContact =
+      contacts.find(
+        (contact) =>
+          contact.id === 'chris-mound',
+      ) ??
+      contacts.find(
+        (contact) =>
+          normalizeCohortAccessIdentity(
+            contact.email,
+          ) === currentUserId,
+      )
+
+    return {
+      currentUserId,
+      isOwner: true,
+      isActiveMember: true,
+      contactId:
+        ownerContact?.id ?? null,
+      contactName:
+        ownerContact?.name ?? null,
+    }
+  }
 
   if (
     currentMember === undefined ||
@@ -11806,8 +11844,11 @@ function CohortContactPage({
 
                 const canEditContactRow =
                   isCohortContactsOwner ||
-                  currentCohortAccess.contactId ===
-                  contact.id
+                  (
+                    currentCohortAccess.isActiveMember &&
+                    currentCohortAccess.contactId ===
+                    contact.id
+                  )
 
                 return (
                   <tr key={contact.id}>
@@ -11823,7 +11864,7 @@ function CohortContactPage({
                         type="text"
                         className="contact-cell-input"
                         defaultValue={contact.name}
-                        readOnly={!canEditContactRow}
+                        readOnly={!isCohortContactsOwner}
                         aria-label={`${contact.name} name`}
                         onBlur={(event) => {
                           const nextName =
@@ -12154,6 +12195,7 @@ function CohortContactPage({
                           defaultValue={
                             inactiveContact.contact.name
                           }
+                          readOnly={!isCohortContactsOwner}
                           aria-label={
                             `${inactiveContact.contact.name} name`
                           }
@@ -12207,6 +12249,7 @@ function CohortContactPage({
                           value={
                             inactiveContact.inactiveDate
                           }
+                          disabled={!isCohortContactsOwner}
                           aria-label={
                             `${inactiveContact.contact.name} inactive date, ` +
                             formatInactiveContactDate(
@@ -12244,6 +12287,7 @@ function CohortContactPage({
                             'contacts-inactive-status-select'
                           }
                           value="Inactive"
+                          disabled={!isCohortContactsOwner}
                           aria-label={
                             `${inactiveContact.contact.name} status`
                           }
@@ -15905,8 +15949,36 @@ function FacilitatorPlannerPage({
   const currentFacilitatorUserId =
     currentCohortAccess.currentUserId
 
+  const facilitatorAgendaPermissionTarget:
+    CloudFacilitatorAgendaRecord =
+    cloudFacilitatorAgendas?.[0] ?? {
+      id: 'facilitator-agenda-permission-probe',
+      realmId:
+        BETA_NU_SHARED_REALM_ID,
+      owner:
+        BETA_NU_OWNER_USER_ID,
+      meetingId:
+        selectedMeeting?.id ??
+        'facilitator-agenda-permission-probe',
+      isSaved: false,
+      status: 'Draft',
+      savedAt: '',
+      housekeepingNotes: '',
+      agendaItems: [],
+    }
+
+  const facilitatorAgendaPermissions =
+    usePermissions(
+      db,
+      'facilitatorAgendas',
+      facilitatorAgendaPermissionTarget,
+    )
+
   const canEditSelectedMeetingAgenda =
-    currentCohortAccess.isActiveMember
+    facilitatorAgendaPermissions
+      .add('facilitatorAgendas') ||
+    facilitatorAgendaPermissions
+      .update('agendaItems')
 
   const isFacilitatorPlanningInProgress =
     isBuildingAgenda ||
@@ -17524,8 +17596,7 @@ function FacilitatorPlannerPage({
   function deleteSelectedAgendaItem(): void {
     if (
       selectedAgendaItem ===
-      undefined ||
-      selectedAgendaItem.isDefault
+      undefined
     ) {
       return
     }
@@ -19034,9 +19105,7 @@ function FacilitatorPlannerPage({
               disabled={
                 !canEditSelectedMeetingAgenda ||
                 selectedAgendaItem ===
-                undefined ||
-                selectedAgendaItem
-                  .isDefault
+                undefined
               }
               aria-label="Delete Selected"
               title="Delete Selected"
@@ -34521,6 +34590,53 @@ function CoursePage({
       [],
     )
 
+  const courseWorkspacePermissionTarget =
+    cloudCourseWorkspaces?.[0] ??
+    createCloudCourseWorkspaceRecord(
+      'course-workspace-permission-probe',
+      createEmptyCourseWorkspaceRecord(),
+    )
+
+  const courseWorkspacePermissions =
+    usePermissions(
+      db,
+      'courseWorkspaces',
+      courseWorkspacePermissionTarget,
+    )
+
+  const canManageCourseWorkspace =
+    courseWorkspacePermissions
+      .add('courseWorkspaces') ||
+    courseWorkspacePermissions
+      .delete()
+
+  const courseProgressPermissionTarget:
+    CloudCourseProgressRecord =
+    cloudCourseProgress?.[0] ?? {
+      id: 'course-progress-permission-probe',
+      realmId:
+        BETA_NU_SHARED_REALM_ID,
+      owner:
+        BETA_NU_OWNER_USER_ID,
+      courseSlug: '',
+      contactId: '',
+      assignmentId: '',
+      status: "Haven't Started",
+    }
+
+  const courseProgressPermissions =
+    usePermissions(
+      db,
+      'courseProgress',
+      courseProgressPermissionTarget,
+    )
+
+  const canUpdateCourseProgress =
+    courseProgressPermissions
+      .add('courseProgress') ||
+    courseProgressPermissions
+      .update('status')
+
   const cloudCourseProgressById =
     useMemo(
       () =>
@@ -37994,7 +38110,9 @@ function CoursePage({
     currentCohortAccess.currentUserId
 
   const isCourseProgressAdmin =
-    currentCohortAccess.isOwner
+    currentCohortAccess.isOwner ||
+    courseProgressPermissions
+      .delete()
 
   const currentCourseProgressContactId =
     currentCohortAccess.contactId !==
@@ -38022,7 +38140,7 @@ function CoursePage({
     }
 
     return (
-      currentCohortAccess.isActiveMember &&
+      canUpdateCourseProgress &&
       cloudCourseProgress !== undefined
     )
   }
@@ -38818,7 +38936,7 @@ function CoursePage({
       currentCohortAccess.isOwner
 
     const isOwnProgress =
-      currentCohortAccess.isActiveMember &&
+      canUpdateCourseProgress &&
       currentCohortAccess.contactId ===
       contact.id
 
@@ -39023,26 +39141,60 @@ function CoursePage({
     updates:
       Partial<CourseWorkspaceRecord>,
   ): void {
-    const isOwner =
-      currentCohortAccess.isOwner
+    const canUpdateRequestedFields =
+      (
+        updates.assignmentsPageUrl ===
+        undefined ||
+        courseWorkspacePermissions
+          .update('assignmentsPageUrl')
+      ) &&
+      (
+        updates.professorName ===
+        undefined ||
+        courseWorkspacePermissions
+          .update('professorName')
+      ) &&
+      (
+        updates.professorEmail ===
+        undefined ||
+        courseWorkspacePermissions
+          .update('professorEmail')
+      ) &&
+      (
+        updates.professorPhoneDigits ===
+        undefined ||
+        courseWorkspacePermissions
+          .update('professorPhoneDigits')
+      ) &&
+      (
+        updates.professorOfficeHours ===
+        undefined ||
+        courseWorkspacePermissions
+          .update('professorOfficeHours')
+      ) &&
+      (
+        updates.assignments ===
+        undefined ||
+        courseWorkspacePermissions
+          .update('assignments')
+      ) &&
+      (
+        updates.webinarZoomUrl ===
+        undefined ||
+        courseWorkspacePermissions
+          .update('webinarZoomUrl')
+      ) &&
+      (
+        updates.webinars ===
+        undefined ||
+        courseWorkspacePermissions
+          .update('webinars')
+      )
 
-    const isActiveMember =
-      currentCohortAccess.isActiveMember
-
-    const memberEditableFields:
-      readonly string[] = [
-        'assignmentsPageUrl',
-        'professorName',
-        'professorEmail',
-        'professorPhoneDigits',
-        'professorOfficeHours',
-        'assignments',
-        'webinarZoomUrl',
-        'webinars',
-      ]
-    if (!isOwner && (!isActiveMember ||
-      !Object.keys(updates).every((field) =>
-        memberEditableFields.includes(field)))) {
+    if (
+      !canManageCourseWorkspace &&
+      !canUpdateRequestedFields
+    ) {
       return
     }
 
@@ -39060,7 +39212,7 @@ function CoursePage({
       }),
     )
 
-    void (isOwner
+    void (canManageCourseWorkspace
       ? db.courseWorkspaces.put(
         createCloudCourseWorkspaceRecord(courseSlug, nextWorkspace),
       ).then(() => undefined)
@@ -53291,10 +53443,7 @@ function App() {
     contactId: string,
     status: CohortContactStatus,
   ): void {
-    if (
-      db.cloud.currentUserId !==
-      BETA_NU_OWNER_USER_ID
-    ) {
+    if (!currentCohortAccess.isOwner) {
       return
     }
 
@@ -53333,10 +53482,7 @@ function App() {
     contactId: string,
     inactiveDate: string,
   ): void {
-    if (
-      db.cloud.currentUserId !==
-      BETA_NU_OWNER_USER_ID
-    ) {
+    if (!currentCohortAccess.isOwner) {
       return
     }
 
@@ -53362,10 +53508,7 @@ function App() {
     contactId: string,
     updates: InactiveFormerContactUpdate,
   ): void {
-    if (
-      db.cloud.currentUserId !==
-      BETA_NU_OWNER_USER_ID
-    ) {
+    if (!currentCohortAccess.isOwner) {
       return
     }
 
@@ -53388,10 +53531,7 @@ function App() {
   function reactivateInactiveFormerContact(
     contactId: string,
   ): void {
-    if (
-      db.cloud.currentUserId !==
-      BETA_NU_OWNER_USER_ID
-    ) {
+    if (!currentCohortAccess.isOwner) {
       return
     }
 
