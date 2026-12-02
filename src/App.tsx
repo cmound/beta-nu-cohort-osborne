@@ -15949,9 +15949,56 @@ function FacilitatorPlannerPage({
   const currentFacilitatorUserId =
     currentCohortAccess.currentUserId
 
+  const facilitatorPlannerRealmMembers =
+    useLiveQuery(
+      () =>
+        db.members
+          .where('realmId')
+          .equals(
+            BETA_NU_SHARED_REALM_ID,
+          )
+          .toArray(),
+      [],
+    )
+
+  const currentFacilitatorRealmMember =
+    (facilitatorPlannerRealmMembers ?? [])
+      .find((member) => {
+        const memberUserId =
+          normalizeCohortAccessIdentity(
+            member.userId,
+          )
+
+        const memberEmail =
+          normalizeCohortAccessIdentity(
+            member.email,
+          )
+
+        return (
+          memberUserId ===
+          currentFacilitatorUserId ||
+          memberEmail ===
+          currentFacilitatorUserId
+        )
+      })
+
+  const isFacilitatorPlannerViewer =
+    currentFacilitatorRealmMember
+      ?.roles
+      ?.includes(
+        BETA_NU_COHORT_VIEWER_ROLE,
+      ) === true
+
+  const selectedCloudFacilitatorAgenda =
+    cloudFacilitatorAgendas?.find(
+      (agenda) =>
+        agenda.meetingId ===
+        selectedMeeting?.id,
+    )
+
   const facilitatorAgendaPermissionTarget:
     CloudFacilitatorAgendaRecord =
-    cloudFacilitatorAgendas?.[0] ?? {
+    selectedCloudFacilitatorAgenda ?? {
       id: 'facilitator-agenda-permission-probe',
       realmId:
         BETA_NU_SHARED_REALM_ID,
@@ -15975,10 +16022,17 @@ function FacilitatorPlannerPage({
     )
 
   const canEditSelectedMeetingAgenda =
-    facilitatorAgendaPermissions
-      .add('facilitatorAgendas') ||
-    facilitatorAgendaPermissions
-      .update('agendaItems')
+    !isFacilitatorPlannerViewer &&
+    (
+      currentCohortAccess.isOwner ||
+      currentCohortAccess.isActiveMember ||
+      currentFacilitatorRealmMember !==
+        undefined ||
+      facilitatorAgendaPermissions
+        .add('facilitatorAgendas') ||
+      facilitatorAgendaPermissions
+        .update('agendaItems')
+    )
 
   const isFacilitatorPlanningInProgress =
     isBuildingAgenda ||
