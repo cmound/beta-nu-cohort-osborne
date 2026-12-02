@@ -3076,7 +3076,49 @@
   font-size: 12px;
   font-weight: 900;
   line-height: 1;
-  cursor: default;
+  cursor: pointer;
+}
+
+.cohort-delete-meeting-button:disabled {
+  opacity: 0.58;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.cohort-delete-meeting-button:disabled:hover {
+  border-color: #EF5350;
+  background:
+    linear-gradient(
+      180deg,
+      #EF5350 0%,
+      #C62828 42%,
+      #A31515 72%,
+      #8B0000 100%
+    );
+  transform: none;
+}
+
+.cohort-cancel-delete-meeting-button {
+  height: 36px;
+  box-sizing: border-box;
+  padding: 0 13px;
+  border: 1px solid #94a3b8;
+  border-radius: 5px;
+  color: #0b1f3b;
+  background: #ffffff;
+  font-size: 12px;
+  font-weight: 900;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.cohort-cancel-delete-meeting-button:hover {
+  background: #eef2f6;
+}
+
+.cohort-cancel-delete-meeting-button:focus-visible {
+  outline: 2px solid #ffd200;
+  outline-offset: 2px;
 }
 
 .cohort-delete-meeting-button > span {
@@ -3320,6 +3362,76 @@
 /* Thick divider where Year 2 begins */
 .cohort-meeting-year-two-start > td {
   border-top: 4px solid var(--umass-navy);
+}
+
+.cohort-meetings-table-delete-mode {
+  min-width: 1160px;
+}
+
+.cohort-meetings-table-delete-mode
+  th:nth-child(1) {
+  width: 38px;
+}
+
+.cohort-meetings-table-delete-mode
+  th:nth-child(2) {
+  width: 50px;
+}
+
+.cohort-meetings-table-delete-mode
+  th:nth-child(3) {
+  width: 125px;
+}
+
+.cohort-meetings-table-delete-mode
+  th:nth-child(4) {
+  width: 105px;
+}
+
+.cohort-meetings-table-delete-mode
+  th:nth-child(5) {
+  width: 120px;
+}
+
+.cohort-meetings-table-delete-mode
+  th:nth-child(6),
+.cohort-meetings-table-delete-mode
+  th:nth-child(7),
+.cohort-meetings-table-delete-mode
+  th:nth-child(8),
+.cohort-meetings-table-delete-mode
+  th:nth-child(9),
+.cohort-meetings-table-delete-mode
+  th:nth-child(10) {
+  width: 126px;
+}
+
+.cohort-meetings-table-delete-mode
+  th:nth-child(5),
+.cohort-meetings-table-delete-mode
+  td:nth-child(5) {
+  border-left: 1px solid #8d99a8;
+}
+
+.cohort-meetings-table-delete-mode
+  th:nth-child(6),
+.cohort-meetings-table-delete-mode
+  td:nth-child(6) {
+  border-left: 4px solid var(--umass-navy);
+}
+
+.cohort-meeting-delete-column {
+  padding: 0 !important;
+  text-align: center !important;
+}
+
+.cohort-meeting-delete-checkbox {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  vertical-align: middle;
+  cursor: pointer;
+  accent-color: #C62828;
 }
 
 .cohort-meeting-role-cell {
@@ -3584,9 +3696,18 @@
 }
 
 .cohort-role-summary-table
-  td.cohort-role-summary-inactive-member-name {
+  tbody
+  tr.cohort-role-summary-row-inactive
+  td {
   background: #F4CCCC;
   font-style: italic;
+}
+
+.cohort-role-summary-table
+  tbody
+  tr.cohort-role-summary-row-inactive
+  td:last-child {
+  font-weight: 400;
 }
 
 .cohort-role-summary-row-search-match td {

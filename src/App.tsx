@@ -626,6 +626,10 @@ interface CohortDatesRolesPageProps {
   readonly onAddMeeting:
   (meeting: CohortMeetingRecord) => void
 
+  readonly onDeleteMeetings: (
+    meetingIds: readonly string[],
+  ) => void
+
   readonly onUpdateRole: (
     meetingId: string,
     roleField: CohortMeetingRoleField,
@@ -12478,6 +12482,7 @@ function CohortDatesRolesPage({
   contactInactiveDates,
   meetings,
   onAddMeeting,
+  onDeleteMeetings,
   onUpdateRole,
 }: CohortDatesRolesPageProps) {
   const [nameSearch, setNameSearch] = useState('')
@@ -12485,6 +12490,11 @@ function CohortDatesRolesPage({
   const [isAddMeetingOpen, setIsAddMeetingOpen] = useState(false)
   const [newMeeting, setNewMeeting] = useState(createEmptyMeetingForm)
   const [meetingFormError, setMeetingFormError] = useState('')
+  const [isDeleteMode, setIsDeleteMode] = useState(false)
+  const [
+    selectedMeetingIds,
+    setSelectedMeetingIds,
+  ] = useState<readonly string[]>([])
 
   const cloudMeetingPermissionTarget =
     useLiveQuery(
@@ -12678,6 +12688,64 @@ function CohortDatesRolesPage({
     closeAddMeetingModal()
   }
 
+  function toggleMeetingDeleteSelection(
+    meetingId: string,
+  ): void {
+    setSelectedMeetingIds(
+      (currentMeetingIds) =>
+        currentMeetingIds.includes(
+          meetingId,
+        )
+          ? currentMeetingIds.filter(
+            (currentMeetingId) =>
+              currentMeetingId !==
+              meetingId,
+          )
+          : [
+            ...currentMeetingIds,
+            meetingId,
+          ],
+    )
+  }
+
+  function cancelMeetingDeleteMode(): void {
+    setSelectedMeetingIds([])
+    setIsDeleteMode(false)
+  }
+
+  function handleDeleteMeetingClick(): void {
+    if (!isDeleteMode) {
+      setSelectedMeetingIds([])
+      setIsDeleteMode(true)
+      return
+    }
+
+    if (selectedMeetingIds.length === 0) {
+      return
+    }
+
+    const confirmed =
+      window.confirm(
+        selectedMeetingIds.length === 1
+          ? 'Delete the selected cohort meeting? This cannot be undone.'
+          : (
+            `Delete ${selectedMeetingIds.length} selected cohort meetings? ` +
+            'This cannot be undone.'
+          ),
+      )
+
+    if (!confirmed) {
+      return
+    }
+
+    onDeleteMeetings(
+      selectedMeetingIds,
+    )
+
+    setSelectedMeetingIds([])
+    setIsDeleteMode(false)
+  }
+
   function renderRoleCell(
     meeting: CohortMeetingRecord,
     roleField: CohortMeetingRoleField,
@@ -12835,16 +12903,41 @@ function CohortDatesRolesPage({
               <button
                 type="button"
                 className="cohort-delete-meeting-button"
-                aria-disabled="true"
-                title="Delete behavior will be enabled after the meeting-selection workflow is defined."
+                disabled={
+                  isDeleteMode &&
+                  selectedMeetingIds.length === 0
+                }
+                title={
+                  isDeleteMode
+                    ? 'Delete the selected cohort meeting rows'
+                    : 'Select cohort meeting rows to delete'
+                }
+                onClick={
+                  handleDeleteMeetingClick
+                }
               >
                 <span
                   aria-hidden="true"
                 >
                   🗑️
                 </span>
-                Delete
+                {isDeleteMode &&
+                  selectedMeetingIds.length > 0
+                  ? `Delete (${selectedMeetingIds.length})`
+                  : 'Delete'}
               </button>
+
+              {isDeleteMode && (
+                <button
+                  type="button"
+                  className="cohort-cancel-delete-meeting-button"
+                  onClick={
+                    cancelMeetingDeleteMode
+                  }
+                >
+                  Cancel
+                </button>
+              )}
             </>
           )}
         </div>
@@ -13024,9 +13117,39 @@ function CohortDatesRolesPage({
       <div className="cohort-dates-layout">
         <section className="cohort-meetings-panel">
           <div className="cohort-meetings-table-frame">
-            <table className="cohort-meetings-table">
+            <table
+              className={
+                isDeleteMode
+                  ? 'cohort-meetings-table cohort-meetings-table-delete-mode'
+                  : 'cohort-meetings-table'
+              }
+            >
               <thead>
                 <tr>
+                  {isDeleteMode && (
+                    <th className="cohort-meeting-delete-column">
+                      <input
+                        type="checkbox"
+                        className="cohort-meeting-delete-checkbox"
+                        checked={
+                          meetings.length > 0 &&
+                          selectedMeetingIds.length ===
+                          meetings.length
+                        }
+                        aria-label="Select all cohort meetings for deletion"
+                        onChange={(event) => {
+                          setSelectedMeetingIds(
+                            event.currentTarget.checked
+                              ? meetings.map(
+                                (meeting) =>
+                                  meeting.id,
+                              )
+                              : [],
+                          )
+                        }}
+                      />
+                    </th>
+                  )}
                   <th>Year</th>
                   <th>Date</th>
                   <th>Term</th>
@@ -13075,6 +13198,27 @@ function CohortDatesRolesPage({
                       key={meeting.id}
                       className={rowClassName}
                     >
+                      {isDeleteMode && (
+                        <td className="cohort-meeting-delete-column">
+                          <input
+                            type="checkbox"
+                            className="cohort-meeting-delete-checkbox"
+                            checked={
+                              selectedMeetingIds.includes(
+                                meeting.id,
+                              )
+                            }
+                            aria-label={
+                              `Select ${formatCohortMeetingDate(meeting.date)} ${meeting.meetingNumber} for deletion`
+                            }
+                            onChange={() =>
+                              toggleMeetingDeleteSelection(
+                                meeting.id,
+                              )
+                            }
+                          />
+                        </td>
+                      )}
                       <td>{meeting.year}</td>
                       <td>
                         {formatCohortMeetingDate(
@@ -13144,27 +13288,38 @@ function CohortDatesRolesPage({
               </thead>
 
               <tbody>
-                {roleSummary.map((summary) => (
+                {roleSummary.map((summary) => {
+                  const isInactive =
+                    isInactiveRoleSummaryMember(
+                      summary.name,
+                    )
+
+                  const rowClassName = [
+                    isInactive
+                      ? 'cohort-role-summary-row-inactive'
+                      : '',
+                    doesRoleMatchSearch(
+                      summary.name,
+                      nameSearch,
+                    )
+                      ? 'cohort-role-summary-row-search-match'
+                      : '',
+                  ]
+                    .filter(
+                      (classItem) =>
+                        classItem.length > 0,
+                    )
+                    .join(' ')
+
+                  return (
                   <tr
                     key={summary.name}
                     className={
-                      doesRoleMatchSearch(
-                        summary.name,
-                        nameSearch,
-                      )
-                        ? 'cohort-role-summary-row-search-match'
-                        : undefined
+                      rowClassName ||
+                      undefined
                     }
                   >
-                    <td
-                      className={
-                        isInactiveRoleSummaryMember(
-                          summary.name,
-                        )
-                          ? 'cohort-role-summary-inactive-member-name'
-                          : undefined
-                      }
-                    >
+                    <td>
                       {summary.name}
                     </td>
                     <td>{summary.facilitator}</td>
@@ -13174,7 +13329,8 @@ function CohortDatesRolesPage({
                     <td>{summary.processObserver}</td>
                     <td>{summary.total}</td>
                   </tr>
-                ))}
+                  )
+                })}
               </tbody>
 
               <tfoot>
@@ -53634,6 +53790,66 @@ function App() {
       })
   }
 
+  function deleteCohortMeetings(
+    meetingIds: readonly string[],
+  ): void {
+    if (meetingIds.length === 0) {
+      return
+    }
+
+    const meetingIdSet =
+      new Set(meetingIds)
+
+    void db.cohortMeetings
+      .bulkDelete(
+        [...meetingIds],
+      )
+      .then(async () => {
+        setCohortMeetings(
+          (currentMeetings) =>
+            currentMeetings.filter(
+              (meeting) =>
+                !meetingIdSet.has(
+                  meeting.id,
+                ),
+            ),
+        )
+
+        for (
+          const [
+            editKey,
+            pendingEdit,
+          ] of pendingCohortRoleEditsRef
+            .current
+            .entries()
+        ) {
+          if (
+            meetingIdSet.has(
+              pendingEdit.meetingId,
+            )
+          ) {
+            pendingCohortRoleEditsRef
+              .current
+              .delete(
+                editKey,
+              )
+          }
+        }
+
+        await db.cloud.sync()
+      })
+      .catch((error: unknown) => {
+        console.error(
+          'Unable to delete the selected Cohort Meetings.',
+          error,
+        )
+
+        window.alert(
+          'The selected cohort meeting rows could not be deleted. Please retry.',
+        )
+      })
+  }
+
   function updateCohortMeetingRole(
     meetingId: string,
     roleField: CohortMeetingRoleField,
@@ -55639,6 +55855,9 @@ function App() {
                   }
                   onAddMeeting={
                     addCohortMeeting
+                  }
+                  onDeleteMeetings={
+                    deleteCohortMeetings
                   }
                   onUpdateRole={
                     updateCohortMeetingRole
