@@ -47223,16 +47223,19 @@ function AdminPage({
           return []
         }
 
-        return db.members
-          .where('realmId')
-          .equals(
+        const members =
+          await db.members.toArray()
+
+        return members.filter(
+          (member) =>
+            member.realmId ===
             BETA_NU_SHARED_REALM_ID,
-          )
-          .toArray()
+        )
       },
       [
         isCohortAccessOwner,
       ],
+      [],
     )
 
   const activeCohortContacts =
@@ -47845,8 +47848,7 @@ function AdminPage({
   async function handleCohortAccessDeleteButton():
     Promise<void> {
     if (
-      db.cloud.currentUserId !==
-      BETA_NU_OWNER_USER_ID ||
+      !isCohortAccessOwner ||
       isSendingCohortInvitations ||
       isRemovingCohortAccess
     ) {
@@ -48354,8 +48356,7 @@ function AdminPage({
   async function sendSelectedCohortInvitations():
     Promise<void> {
     if (
-      db.cloud.currentUserId !==
-      BETA_NU_OWNER_USER_ID ||
+      !isCohortAccessOwner ||
       isSendingCohortInvitations
     ) {
       return
