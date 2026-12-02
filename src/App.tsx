@@ -633,6 +633,8 @@ interface CohortDatesRolesPageProps {
 interface FacilitatorPlannerPageProps {
   readonly meetings: readonly CohortMeetingRecord[]
   readonly contacts: readonly CohortContactRecord[]
+  readonly contactStatuses:
+  Readonly<CohortContactStatusState>
 }
 
 type FacilitatorAgendaStatus =
@@ -737,6 +739,8 @@ interface PurposeResearchColumnDefinition {
 
 interface CohortPurposeResearchPageProps {
   readonly contacts: readonly CohortContactRecord[]
+  readonly contactStatuses:
+  Readonly<CohortContactStatusState>
   readonly records: readonly CohortPurposeResearchRecord[]
   readonly isEditable: boolean
   readonly onAddRecord: () => void
@@ -747,6 +751,12 @@ interface CohortPurposeResearchPageProps {
     field: CohortPurposeResearchField,
     value: string,
   ) => void
+}
+
+interface CohortSharedFilesPageProps {
+  readonly contacts: readonly CohortContactRecord[]
+  readonly contactStatuses:
+  Readonly<CohortContactStatusState>
 }
 
 interface FormerCohortMemberRecord {
@@ -1788,6 +1798,12 @@ const BETA_NU_OWNER_MEMBER_ID =
 const BETA_NU_OWNER_USER_ID =
   'cmound@mail.umassglobal.edu'
 
+const BETA_NU_COHORT_MEMBER_ROLE =
+  'cohort-member'
+
+const BETA_NU_COHORT_VIEWER_ROLE =
+  'cohort-viewer'
+
 const COHORT_PRESENCE_HEARTBEAT_MS =
   15_000
 
@@ -1903,6 +1919,7 @@ function createCohortMemberPermissions() {
         'professorEmail',
         'professorPhoneDigits',
         'professorOfficeHours',
+        'assignments',
         'webinarZoomUrl',
         'webinars',
       ],
@@ -1939,15 +1956,15 @@ function createCohortMemberPermissions() {
         'lastSeenAt',
         'isOnline',
       ],
+      courseProgress: [
+        'status',
+      ],
       sharedUrls: '*' as const,
       sharedDocuments: '*' as const,
       cohortBooks: '*' as const,
     },
     manage: [
       'courseWaivers',
-      'sharedUrls',
-      'sharedDocuments',
-      'cohortBooks',
     ],
   }
 }
@@ -1965,37 +1982,193 @@ function isActiveCohortContactForRoleEditing(
   )
 }
 
-function canUserEditCohortMeetingRoles(
+interface CohortAccessMemberIdentity {
+  readonly email?: string
+  readonly userId?: string
+  readonly name?: string
+  readonly roles?: readonly string[]
+}
+
+interface CurrentCohortAccess {
+  readonly currentUserId: string
+  readonly isOwner: boolean
+  readonly isActiveMember: boolean
+  readonly contactId: string | null
+  readonly contactName: string | null
+}
+
+function normalizeCohortAccessIdentity(
+  value: string | undefined,
+): string {
+  return (value ?? '')
+    .trim()
+    .toLowerCase()
+}
+
+function normalizeCohortAccessName(
+  value: string | undefined,
+): string {
+  return (value ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+}
+
+function findActiveCohortContactForMember(
   currentUserId: string,
-  contacts:
-    readonly CohortContactRecord[],
+  member: CohortAccessMemberIdentity,
+  contacts: readonly CohortContactRecord[],
   contactStatuses:
     Readonly<CohortContactStatusState>,
-): boolean {
+): CohortContactRecord | undefined {
   const normalizedCurrentUserId =
-    currentUserId
-      .trim()
-      .toLowerCase()
+    normalizeCohortAccessIdentity(
+      currentUserId,
+    )
 
-  if (
-    normalizedCurrentUserId ===
-    BETA_NU_OWNER_USER_ID
-      .toLowerCase()
-  ) {
-    return true
+  const normalizedMemberEmail =
+    normalizeCohortAccessIdentity(
+      member.email,
+    )
+
+  const activeContacts =
+    contacts.filter(
+      (contact) =>
+        isActiveCohortContactForRoleEditing(
+          contact,
+          contactStatuses,
+        ),
+    )
+
+  const exactIdentityMatch =
+    activeContacts.find((contact) => {
+      const normalizedContactEmail =
+        normalizeCohortAccessIdentity(
+          contact.email,
+        )
+
+      return (
+        normalizedContactEmail ===
+        normalizedCurrentUserId ||
+        (
+          normalizedMemberEmail.length > 0 &&
+          normalizedContactEmail ===
+          normalizedMemberEmail
+        )
+      )
+    })
+
+  if (exactIdentityMatch !== undefined) {
+    return exactIdentityMatch
   }
 
-  return contacts.some(
+  const normalizedMemberName =
+    normalizeCohortAccessName(
+      member.name,
+    )
+
+  if (normalizedMemberName.length === 0) {
+    return undefined
+  }
+
+  return activeContacts.find(
     (contact) =>
-      contact.email
-        .trim()
-        .toLowerCase() ===
-      normalizedCurrentUserId &&
-      isActiveCohortContactForRoleEditing(
-        contact,
-        contactStatuses,
-      ),
+      normalizeCohortAccessName(
+        contact.name,
+      ) === normalizedMemberName,
   )
+}
+
+function useCurrentCohortAccess(
+  contacts: readonly CohortContactRecord[],
+  contactStatuses:
+    Readonly<CohortContactStatusState>,
+): CurrentCohortAccess {
+  const currentUserId =
+    normalizeCohortAccessIdentity(
+      db.cloud.currentUserId,
+    )
+
+  const sharedRealmMembers =
+    useLiveQuery(
+      () =>
+        db.members
+          .where('realmId')
+          .equals(
+            BETA_NU_SHARED_REALM_ID,
+          )
+          .toArray(),
+      [],
+    )
+
+  const isOwner =
+    currentUserId ===
+    BETA_NU_OWNER_USER_ID
+      .toLowerCase()
+
+  if (isOwner) {
+    const ownerContact =
+      contacts.find(
+        (contact) =>
+          normalizeCohortAccessIdentity(
+            contact.email,
+          ) === currentUserId,
+      )
+
+    return {
+      currentUserId,
+      isOwner: true,
+      isActiveMember: true,
+      contactId:
+        ownerContact?.id ?? null,
+      contactName:
+        ownerContact?.name ?? null,
+    }
+  }
+
+  const currentMember =
+    (sharedRealmMembers ?? []).find(
+      (member) =>
+        normalizeCohortAccessIdentity(
+          member.userId,
+        ) === currentUserId,
+    )
+
+  if (
+    currentMember === undefined ||
+    currentMember.roles
+      ?.includes(
+        BETA_NU_COHORT_MEMBER_ROLE,
+      ) !==
+    true
+  ) {
+    return {
+      currentUserId,
+      isOwner: false,
+      isActiveMember: false,
+      contactId: null,
+      contactName: null,
+    }
+  }
+
+  const activeContact =
+    findActiveCohortContactForMember(
+      currentUserId,
+      currentMember,
+      contacts,
+      contactStatuses,
+    )
+
+  return {
+    currentUserId,
+    isOwner: false,
+    isActiveMember:
+      activeContact !== undefined,
+    contactId:
+      activeContact?.id ?? null,
+    contactName:
+      activeContact?.name ?? null,
+  }
 }
 
 const COHORT_ACADEMIC_PLAN_STORAGE_KEY =
@@ -8401,6 +8574,7 @@ function createCloudCohortAttendanceRecord(
   contactId: string,
   meetingId: string,
   mark: CohortAttendanceMark,
+  owner = BETA_NU_OWNER_USER_ID,
 ): CloudCohortAttendanceRecord {
   return {
     id:
@@ -8410,8 +8584,7 @@ function createCloudCohortAttendanceRecord(
       ),
     realmId:
       BETA_NU_SHARED_REALM_ID,
-    owner:
-      BETA_NU_OWNER_USER_ID,
+    owner,
     contactId,
     meetingId,
     mark,
@@ -11070,9 +11243,14 @@ function CohortContactPage({
   const [newContact, setNewContact] = useState(createEmptyContactForm)
   const [formError, setFormError] = useState('')
 
+  const currentCohortAccess =
+    useCurrentCohortAccess(
+      contacts,
+      contactStatuses,
+    )
+
   const isCohortContactsOwner =
-    db.cloud.currentUserId ===
-    BETA_NU_OWNER_USER_ID
+    currentCohortAccess.isOwner
 
   const sortedContacts = sortCohortContacts(contacts)
 
@@ -11608,6 +11786,11 @@ function CohortContactPage({
                 const contactStatus =
                   contactStatuses[contact.id] ?? 'Active'
 
+                const canEditContactRow =
+                  isCohortContactsOwner ||
+                  currentCohortAccess.contactId ===
+                  contact.id
+
                 return (
                   <tr key={contact.id}>
                     <td
@@ -11622,6 +11805,7 @@ function CohortContactPage({
                         type="text"
                         className="contact-cell-input"
                         defaultValue={contact.name}
+                        readOnly={!canEditContactRow}
                         aria-label={`${contact.name} name`}
                         onBlur={(event) => {
                           const nextName =
@@ -11647,6 +11831,7 @@ function CohortContactPage({
                       <select
                         className="contact-cell-select"
                         value={contact.timeZone}
+                        disabled={!canEditContactRow}
                         aria-label={`${contact.name} time zone`}
                         onChange={(event) => {
                           const nextTimeZone = event.target.value
@@ -11677,6 +11862,7 @@ function CohortContactPage({
                         defaultValue={formatPhoneNumber(
                           contact.phoneDigits,
                         )}
+                        readOnly={!canEditContactRow}
                         aria-label={`${contact.name} phone number`}
                         onBlur={(event) => {
                           const phoneDigits = sanitizePhoneDigits(
@@ -11707,6 +11893,7 @@ function CohortContactPage({
                         type="email"
                         className="contact-cell-input contact-email-input"
                         defaultValue={contact.email}
+                        readOnly={!canEditContactRow}
                         aria-label={`${contact.name} email address`}
                         onBlur={(event) => {
                           const normalizedEmail =
@@ -11742,6 +11929,7 @@ function CohortContactPage({
                         type="text"
                         className="contact-cell-input"
                         defaultValue={contact.industry}
+                        readOnly={!canEditContactRow}
                         aria-label={`${contact.name} industry`}
                         onBlur={(event) => {
                           const nextIndustry =
@@ -11771,6 +11959,7 @@ function CohortContactPage({
                           contact.birthdayDay,
                         )}
                         placeholder="M/DD"
+                        readOnly={!canEditContactRow}
                         aria-label={`${contact.name} birthday`}
                         onBlur={(event) => {
                           const birthdayValue =
@@ -11830,6 +12019,7 @@ function CohortContactPage({
                         className="contact-cell-textarea"
                         rows={1}
                         defaultValue={contact.dissertationInterest}
+                        readOnly={!canEditContactRow}
                         aria-label={`${contact.name} dissertation interest`}
                         ref={(textarea) => {
                           if (textarea !== null) {
@@ -12282,16 +12472,17 @@ function CohortDatesRolesPage({
   const [newMeeting, setNewMeeting] = useState(createEmptyMeetingForm)
   const [meetingFormError, setMeetingFormError] = useState('')
 
-  const isCohortMeetingsOwner =
-    db.cloud.currentUserId ===
-    BETA_NU_OWNER_USER_ID
-
-  const canEditCohortMeetingRoles =
-    canUserEditCohortMeetingRoles(
-      db.cloud.currentUserId,
+  const currentCohortAccess =
+    useCurrentCohortAccess(
       contacts,
       contactStatuses,
     )
+
+  const isCohortMeetingsOwner =
+    currentCohortAccess.isOwner
+
+  const canEditCohortMeetingRoles =
+    currentCohortAccess.isActiveMember
 
   useEffect(() => {
     const timerId = window.setInterval(() => {
@@ -12507,21 +12698,51 @@ function CohortDatesRolesPage({
     return (
       <td className="cohort-meeting-role-cell">
         <input
+          key={
+            `${meeting.id}-${roleField}-${value}`
+          }
           type="text"
           list="cohort-role-name-options"
           className={className}
-          value={value}
+          defaultValue={value}
           title={title}
           readOnly={
             !canEditCohortMeetingRoles
           }
-          onChange={(event) =>
+          onBlur={(event) => {
+            const nextValue =
+              event.currentTarget.value
+
+            if (nextValue === value) {
+              return
+            }
+
+            if (
+              !isCohortMeetingsOwner &&
+              value.trim().length > 0 &&
+              !window.confirm(
+                (
+                  `This role is currently assigned to ${value}. ` +
+                  `Are you sure you want to change it?`
+                ),
+              )
+            ) {
+              event.currentTarget.value =
+                value
+              return
+            }
+
             onUpdateRole(
               meeting.id,
               roleField,
-              event.target.value,
+              nextValue,
             )
-          }
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.currentTarget.blur()
+            }
+          }}
         />
       </td>
     )
@@ -15238,6 +15459,7 @@ function downloadFacilitatorAgendaBlob(
 function FacilitatorPlannerPage({
   meetings,
   contacts,
+  contactStatuses,
 }: FacilitatorPlannerPageProps) {
   const navigate = useNavigate()
 
@@ -15473,35 +15695,17 @@ function FacilitatorPlannerPage({
   }, [])
 
 
+  const currentCohortAccess =
+    useCurrentCohortAccess(
+      contacts,
+      contactStatuses,
+    )
+
   const currentFacilitatorUserId =
-    db.cloud.currentUserId
-      .trim()
-      .toLowerCase()
-
-  const isFacilitatorPlannerAdmin =
-    currentFacilitatorUserId ===
-    BETA_NU_OWNER_USER_ID
-      .toLowerCase()
-
-  const selectedMeetingFacilitatorUserId =
-    selectedMeeting === undefined
-      ? ''
-      : getFacilitatorAgendaOwner(
-        selectedMeeting,
-        contacts,
-      )
-        .trim()
-        .toLowerCase()
-
-  const isSelectedMeetingFacilitator =
-    selectedMeetingFacilitatorUserId.length >
-    0 &&
-    selectedMeetingFacilitatorUserId ===
-    currentFacilitatorUserId
+    currentCohortAccess.currentUserId
 
   const canEditSelectedMeetingAgenda =
-    isFacilitatorPlannerAdmin ||
-    isSelectedMeetingFacilitator
+    currentCohortAccess.isActiveMember
 
   const isFacilitatorPlanningInProgress =
     isBuildingAgenda ||
@@ -17299,7 +17503,7 @@ function FacilitatorPlannerPage({
             .put(
               createCloudFacilitatorAgendaRecord(
                 savedAgenda,
-                selectedMeetingFacilitatorUserId,
+                currentFacilitatorUserId,
               ),
             )
         } else {
@@ -20147,6 +20351,13 @@ function CohortDataSurveyPage({
 }
 
 function CohortNormsPage() {
+  const isNormsOwner =
+    normalizeCohortAccessIdentity(
+      db.cloud.currentUserId,
+    ) ===
+    BETA_NU_OWNER_USER_ID
+      .toLowerCase()
+
   type CohortNormSectionKey =
     | 'development'
     | 'about'
@@ -20264,6 +20475,10 @@ function CohortNormsPage() {
     rows: number,
     isList = true,
   ): ReactNode {
+    if (!isNormsOwner) {
+      return displayContent
+    }
+
     if (editingSection === section) {
       return (
         <div className="cohort-norms-editor">
@@ -20626,6 +20841,7 @@ function CohortValuesVisionPage() {
 
 function CohortPurposeResearchPage({
   contacts,
+  contactStatuses,
   records,
   isEditable,
   onAddRecord,
@@ -20635,15 +20851,38 @@ function CohortPurposeResearchPage({
 }: CohortPurposeResearchPageProps) {
   const [nameSearch, setNameSearch] = useState('')
 
-  const currentResearchUserId = db.cloud.currentUserId.trim().toLowerCase()
-  const isResearchOwner = currentResearchUserId === BETA_NU_OWNER_USER_ID.toLowerCase()
-  const signedInResearchContact = contacts.find((contact) =>
-    !contact.isMentor && contact.email.trim().toLowerCase() === currentResearchUserId,
-  )
-  const canEditResearchRow = (record: CohortPurposeResearchRecord): boolean =>
-    isEditable && (isResearchOwner ||
-      (signedInResearchContact !== undefined &&
-        record.memberName === signedInResearchContact.name))
+  const currentCohortAccess =
+    useCurrentCohortAccess(
+      contacts,
+      contactStatuses,
+    )
+
+  const isResearchOwner =
+    currentCohortAccess.isOwner
+
+  const signedInResearchContact =
+    currentCohortAccess.contactId === null
+      ? undefined
+      : contacts.find(
+        (contact) =>
+          contact.id ===
+          currentCohortAccess.contactId,
+      )
+
+  const canEditResearchRow =
+    (
+      record: CohortPurposeResearchRecord,
+    ): boolean =>
+      isEditable &&
+      (
+        isResearchOwner ||
+        (
+          signedInResearchContact !==
+          undefined &&
+          record.memberName ===
+          signedInResearchContact.name
+        )
+      )
 
   const [
     isDevelopmentWorkspaceExpanded,
@@ -22444,6 +22683,25 @@ function CohortPurposeResearchPage({
     contextMenu?.recordId !== null &&
     contextMenu?.recordId !== undefined
 
+  const contextRecord =
+    contextHasRow
+      ? records.find(
+        (record) =>
+          record.id ===
+          contextMenu?.recordId,
+      )
+      : undefined
+
+  const canEditContextRow =
+    contextRecord !== undefined &&
+    canEditResearchRow(
+      contextRecord,
+    )
+
+  const canEditContextCell =
+    contextHasCell &&
+    canEditContextRow
+
   const contextHasColumn =
     contextMenu?.field !== null &&
     contextMenu?.field !== undefined
@@ -23752,7 +24010,7 @@ function CohortPurposeResearchPage({
             type="button"
             disabled={
               !isEditable ||
-              !contextHasCell
+              !canEditContextCell
             }
             onClick={cutContextCell}
           >
@@ -23771,7 +24029,7 @@ function CohortPurposeResearchPage({
             type="button"
             disabled={
               !isEditable ||
-              !contextHasCell
+              !canEditContextCell
             }
             onClick={() => {
               void pasteContextCell()
@@ -23797,7 +24055,7 @@ function CohortPurposeResearchPage({
             type="button"
             disabled={
               !isEditable ||
-              !contextHasRow
+              !canEditContextRow
             }
             onClick={deleteContextRow}
           >
@@ -23808,7 +24066,7 @@ function CohortPurposeResearchPage({
             type="button"
             disabled={
               !isEditable ||
-              !contextHasCell
+              !canEditContextCell
             }
             onClick={clearContextCell}
           >
@@ -23819,7 +24077,7 @@ function CohortPurposeResearchPage({
 
           <button
             type="button"
-            disabled={!contextHasCell}
+            disabled={!canEditContextCell}
             onClick={showFormatControls}
           >
             Format Cells
@@ -24808,7 +25066,10 @@ function CohortImagesPage() {
   )
 }
 
-function CohortSharedFilesPage() {
+function CohortSharedFilesPage({
+  contacts,
+  contactStatuses,
+}: CohortSharedFilesPageProps) {
   const [
     addedSharedFiles,
     setAddedSharedFiles,
@@ -24894,23 +25155,17 @@ function CohortSharedFilesPage() {
       [],
     )
 
-  const isSharedUrlOwner =
-    db.cloud.currentUserId
-      .trim()
-      .toLowerCase() ===
-    BETA_NU_OWNER_USER_ID
-      .toLowerCase()
+  const currentCohortAccess =
+    useCurrentCohortAccess(
+      contacts,
+      contactStatuses,
+    )
 
-  const cloudSharedContactRecords = useLiveQuery(() =>
-    db.cohortContacts.where('realmId').equals(BETA_NU_SHARED_REALM_ID).toArray(),
-    [],
-  )
-  const currentSharedFileUserId = db.cloud.currentUserId.trim().toLowerCase()
-  const isActiveSharedFilesMember = (cloudSharedContactRecords ?? []).some(
-    (contact) => !contact.isFormer && contact.status === 'Active' &&
-      contact.email.trim().toLowerCase() === currentSharedFileUserId,
-  )
-  const canAddSharedResources = isSharedUrlOwner || isActiveSharedFilesMember
+  const isSharedUrlOwner =
+    currentCohortAccess.isOwner
+
+  const canAddSharedResources =
+    currentCohortAccess.isActiveMember
 
   const cloudSharedDocuments =
     useLiveQuery(
@@ -24934,11 +25189,7 @@ function CohortSharedFilesPage() {
     )
 
   const isSharedDocumentOwner =
-    db.cloud.currentUserId
-      .trim()
-      .toLowerCase() ===
-    BETA_NU_OWNER_USER_ID
-      .toLowerCase()
+    currentCohortAccess.isOwner
 
   const [
     isAddUrlOpen,
@@ -31103,13 +31354,22 @@ function CohortCourseWaiversPage({
       [],
     )
 
+  const currentCohortAccess =
+    useCurrentCohortAccess(
+      contacts,
+      contactStatuses,
+    )
+
   const isCourseWaiversOwner =
-    db.cloud.currentUserId.trim().toLowerCase() ===
-    BETA_NU_OWNER_USER_ID.toLowerCase()
-  const courseWaiverUserId = db.cloud.currentUserId.trim().toLowerCase()
-  const canEditOwnWaivers = (student: CohortContactRecord): boolean =>
-    student.email.trim().toLowerCase() === courseWaiverUserId &&
-    contactStatuses[student.id] !== 'Inactive'
+    currentCohortAccess.isOwner
+
+  const canEditOwnWaivers =
+    (student: CohortContactRecord): boolean =>
+      currentCohortAccess.isActiveMember &&
+      currentCohortAccess.contactId ===
+      student.id &&
+      contactStatuses[student.id] !==
+      'Inactive'
 
   const [nameSearch, setNameSearch] =
     useState('')
@@ -32432,12 +32692,17 @@ function CohortGroupAssignmentsPage({
       [],
     )
 
+  const currentCohortAccess =
+    useCurrentCohortAccess(
+      contacts,
+      contactStatuses,
+    )
+
   const isGroupAssignmentsOwner =
-    db.cloud.currentUserId
-      .trim()
-      .toLowerCase() ===
-    BETA_NU_OWNER_USER_ID
-      .toLowerCase()
+    currentCohortAccess.isOwner
+
+  const canEditGroupAssignments =
+    currentCohortAccess.isActiveMember
 
   const [
     activityDateInput,
@@ -32611,17 +32876,49 @@ function CohortGroupAssignmentsPage({
 
     if (
       !isGroupAssignmentCloudReady ||
-      !isGroupAssignmentsOwner
+      !canEditGroupAssignments
     ) {
       return
     }
 
     void (async (): Promise<void> => {
-      await db.cohortGroupAssignments.put(
-        createCloudCohortGroupAssignmentsRecord(
-          groupAssignmentState,
-        ),
-      )
+      if (isGroupAssignmentsOwner) {
+        await db.cohortGroupAssignments.put(
+          createCloudCohortGroupAssignmentsRecord(
+            groupAssignmentState,
+          ),
+        )
+      } else {
+        const updatedRecordCount =
+          await db.cohortGroupAssignments.update(
+            COHORT_GROUP_ASSIGNMENTS_CLOUD_ID,
+            {
+              activityDate:
+                groupAssignmentState.activityDate,
+              excludedStudentIds: [
+                ...groupAssignmentState
+                  .excludedStudentIds,
+              ],
+              groups:
+                groupAssignmentState.groups.map(
+                  (group) => ({
+                    id: group.id,
+                    memberIds: [
+                      ...group.memberIds,
+                    ],
+                    targetSize:
+                      group.targetSize,
+                  }),
+                ),
+            },
+          )
+
+        if (updatedRecordCount === 0) {
+          throw new Error(
+            'The shared Group Assignments record could not be found.',
+          )
+        }
+      }
 
       await db.cloud.sync()
     })().catch((error: unknown) => {
@@ -32634,6 +32931,7 @@ function CohortGroupAssignmentsPage({
     groupAssignmentState,
     isGroupAssignmentCloudReady,
     isGroupAssignmentsOwner,
+    canEditGroupAssignments,
   ])
 
   const activeStudents =
@@ -33344,7 +33642,7 @@ function CohortGroupAssignmentsPage({
               type="text"
               value={activityDateInput}
               disabled={
-                !isGroupAssignmentsOwner
+                !canEditGroupAssignments
               }
               placeholder="M/D/YYYY"
               maxLength={10}
@@ -33385,7 +33683,7 @@ function CohortGroupAssignmentsPage({
               step={1}
               value={groupCountInput}
               disabled={
-                !isGroupAssignmentsOwner ||
+                !canEditGroupAssignments ||
                 groupsCreated
               }
               onChange={(event) => {
@@ -33400,7 +33698,7 @@ function CohortGroupAssignmentsPage({
             type="button"
             className="create-group-image-button"
             disabled={
-              !isGroupAssignmentsOwner ||
+              !canEditGroupAssignments ||
               !groupCountIsValid ||
               groupsCreated
             }
@@ -33509,7 +33807,7 @@ function CohortGroupAssignmentsPage({
                           isParticipating
                         }
                         disabled={
-                          !isGroupAssignmentsOwner
+                          !canEditGroupAssignments
                         }
                         aria-label={
                           isParticipating
@@ -33680,7 +33978,7 @@ function CohortGroupAssignmentsPage({
                                 <input
                                   type="number"
                                   disabled={
-                                    !isGroupAssignmentsOwner
+                                    !canEditGroupAssignments
                                   }
                                   min={
                                     groupStudents
@@ -33764,7 +34062,7 @@ function CohortGroupAssignmentsPage({
                                           )
                                         }
                                         draggable={
-                                          isGroupAssignmentsOwner &&
+                                          canEditGroupAssignments &&
                                           student !==
                                           undefined
                                         }
@@ -33830,7 +34128,7 @@ function CohortGroupAssignmentsPage({
                                               type="button"
                                               className="cohort-group-slot-remove-button"
                                               disabled={
-                                                !isGroupAssignmentsOwner
+                                                !canEditGroupAssignments
                                               }
                                               aria-label={
                                                 `Remove ${student.name} ` +
@@ -33883,7 +34181,7 @@ function CohortGroupAssignmentsPage({
                                   }
                                   autoComplete="off"
                                   disabled={
-                                    !isGroupAssignmentsOwner ||
+                                    !canEditGroupAssignments ||
                                     targetReached ||
                                     availableStudents
                                       .length === 0
@@ -33966,6 +34264,12 @@ function CoursePage({
   isTableEditMode,
 }: CoursePageProps) {
   const { courseCode } = useParams()
+
+  const currentCohortAccess =
+    useCurrentCohortAccess(
+      contacts,
+      contactStatuses,
+    )
 
   const [
     courseWorkspaces,
@@ -37486,27 +37790,24 @@ function CoursePage({
     )
 
   const currentCourseProgressUserId =
-    db.cloud.currentUserId
-      .trim()
-      .toLowerCase()
+    currentCohortAccess.currentUserId
 
   const isCourseProgressAdmin =
-    currentCourseProgressUserId ===
-    BETA_NU_OWNER_USER_ID
-      .toLowerCase()
+    currentCohortAccess.isOwner
 
   const currentCourseProgressContactId =
-    courseProgressContacts.find(
-      (contact) =>
-        contact.email
-          .trim()
-          .toLowerCase() ===
-        currentCourseProgressUserId,
-    )?.id ?? null
+    currentCohortAccess.contactId !==
+      null &&
+      courseProgressContacts.some(
+        (contact) =>
+          contact.id ===
+          currentCohortAccess.contactId,
+      )
+      ? currentCohortAccess.contactId
+      : null
 
   function canEditCourseProgress(
     contact: CohortContactRecord,
-    progressKey: string,
   ): boolean {
     if (isCourseProgressAdmin) {
       return true
@@ -37519,18 +37820,9 @@ function CoursePage({
       return false
     }
 
-    const progressRecord =
-      cloudCourseProgressById.get(
-        progressKey,
-      )
-
     return (
-      cloudCourseProgress !== undefined &&
-      (
-        progressRecord === undefined ||
-        progressRecord.owner.trim().toLowerCase() ===
-          currentCourseProgressUserId
-      )
+      currentCohortAccess.isActiveMember &&
+      cloudCourseProgress !== undefined
     )
   }
 
@@ -38319,20 +38611,15 @@ function CoursePage({
     }
 
     const currentUserId =
-      db.cloud.currentUserId
-        .trim()
-        .toLowerCase()
+      currentCohortAccess.currentUserId
 
     const isAdmin =
-      currentUserId ===
-      BETA_NU_OWNER_USER_ID
-        .toLowerCase()
+      currentCohortAccess.isOwner
 
     const isOwnProgress =
-      contact.email
-        .trim()
-        .toLowerCase() ===
-      currentUserId
+      currentCohortAccess.isActiveMember &&
+      currentCohortAccess.contactId ===
+      contact.id
 
     if (
       !isAdmin &&
@@ -38348,28 +38635,8 @@ function CoursePage({
         assignmentId,
       )
 
-    const existingCloudRecord =
-      cloudCourseProgressById.get(
-        progressKey,
-      )
-
-    // A missing row can be created by its student. A row already owned
-    // by another identity is never reassigned automatically.
-    if (
-      !isAdmin &&
-      existingCloudRecord !== undefined &&
-      existingCloudRecord.owner.trim().toLowerCase() !== currentUserId
-    ) {
-      window.alert(
-        'This progress row is assigned to another account. Ask the cohort owner to check its ownership.',
-      )
-      return
-    }
-
     const recordOwner =
-      contact.email
-        .trim()
-        .toLowerCase()
+      currentUserId
 
     if (recordOwner.length === 0) {
       return
@@ -38406,12 +38673,17 @@ function CoursePage({
           )
 
         if (updatedRecordCount === 0) {
-          // The student creates only their own missing progress row.
-          // Existing records owned by another identity are not replaced.
-          const freshRecord = await db.courseProgress.get(progressKey)
+          const freshRecord =
+            await db.courseProgress.get(
+              progressKey,
+            )
+
           if (freshRecord !== undefined) {
-            throw new Error('Course progress is already assigned to an account.')
+            throw new Error(
+              'Course progress could not be updated.',
+            )
           }
+
           await db.courseProgress.put(
             createCloudCourseProgressRecord(
               courseSlug,
@@ -38550,16 +38822,23 @@ function CoursePage({
     updates:
       Partial<CourseWorkspaceRecord>,
   ): void {
-    const currentUserId = db.cloud.currentUserId.trim().toLowerCase()
-    const isOwner = currentUserId === BETA_NU_OWNER_USER_ID.toLowerCase()
-    const isActiveMember = canUserEditCohortMeetingRoles(
-      currentUserId, contacts, contactStatuses,
-    )
-    const memberEditableFields: readonly string[] = [
-      'assignmentsPageUrl', 'professorName', 'professorEmail',
-      'professorPhoneDigits', 'professorOfficeHours',
-      'webinarZoomUrl', 'webinars',
-    ]
+    const isOwner =
+      currentCohortAccess.isOwner
+
+    const isActiveMember =
+      currentCohortAccess.isActiveMember
+
+    const memberEditableFields:
+      readonly string[] = [
+        'assignmentsPageUrl',
+        'professorName',
+        'professorEmail',
+        'professorPhoneDigits',
+        'professorOfficeHours',
+        'assignments',
+        'webinarZoomUrl',
+        'webinars',
+      ]
     if (!isOwner && (!isActiveMember ||
       !Object.keys(updates).every((field) =>
         memberEditableFields.includes(field)))) {
@@ -38584,7 +38863,10 @@ function CoursePage({
       ? db.courseWorkspaces.put(
         createCloudCourseWorkspaceRecord(courseSlug, nextWorkspace),
       ).then(() => undefined)
-      : db.courseWorkspaces.update(courseSlug, updates).then((count) => {
+      : db.courseWorkspaces.update(
+        `course-workspace-${courseSlug}`,
+        updates,
+      ).then((count) => {
         if (count === 0) throw new Error('Course workspace record not found.')
       })
     )
@@ -43328,7 +43610,7 @@ function CoursePage({
                       status,
                       isSixteenWeekCourse,
                     )
-                    const canEditProgress = canEditCourseProgress(contact, progressKey)
+                    const canEditProgress = canEditCourseProgress(contact)
 
                     return (
                       <td className="course-progress-compact-status" key={contact.id}>
@@ -43493,7 +43775,6 @@ function CoursePage({
                       const status = courseProgress[progressKey] ?? "Haven't Started"
                       const canEditProgress = canEditCourseProgress(
                         selectedCourseProgressContact,
-                        progressKey,
                       )
 
                       return (
@@ -46715,6 +46996,11 @@ function AdminPage({
               .trim()
               .toLowerCase()
 
+          const normalizedName =
+            normalizeCohortAccessName(
+              contact.name,
+            )
+
           const isOwner =
             normalizedEmail ===
             BETA_NU_OWNER_USER_ID
@@ -46731,29 +47017,23 @@ function AdminPage({
                 contact.id,
             )
 
-          const accessRole:
-            AdminCohortAccessRole =
+          const configuredAccessRole =
             manualCohortAccessRoleById.get(
               contact.id,
-            ) ??
-            (
-              contact.isMentor
-                ? 'Mentor'
-                : 'Student'
             )
 
-          const matchingMember =
+          const exactMatchingMember =
             sharedRealmMembers.find(
               (member) => {
                 const memberEmail =
-                  member.email
-                    ?.trim()
-                    .toLowerCase()
+                  normalizeCohortAccessIdentity(
+                    member.email,
+                  )
 
                 const memberUserId =
-                  member.userId
-                    ?.trim()
-                    .toLowerCase()
+                  normalizeCohortAccessIdentity(
+                    member.userId,
+                  )
 
                 return (
                   memberEmail ===
@@ -46763,6 +47043,46 @@ function AdminPage({
                 )
               },
             )
+
+          const matchingMember =
+            exactMatchingMember ??
+            (
+              normalizedName.length === 0
+                ? undefined
+                : sharedRealmMembers.find(
+                  (member) =>
+                    normalizeCohortAccessName(
+                      member.name,
+                    ) === normalizedName,
+                )
+            )
+
+          const accessRole:
+            AdminCohortAccessRole =
+            configuredAccessRole ??
+            (
+              matchingMember?.roles
+                ?.includes(
+                  BETA_NU_COHORT_VIEWER_ROLE,
+                ) === true
+                ? 'Viewer'
+                : contact.isMentor
+                  ? 'Mentor'
+                  : 'Student'
+            )
+
+          const acceptedUserId =
+            matchingMember?.accepted !==
+              undefined
+              ? normalizeCohortAccessIdentity(
+                matchingMember.userId,
+              )
+              : ''
+
+          const displayEmail =
+            acceptedUserId.length > 0
+              ? acceptedUserId
+              : contact.email
 
           let accessStatus =
             'Ready to Invite'
@@ -46801,6 +47121,7 @@ function AdminPage({
             accessStatus,
             isTestAccount,
             isManualMember,
+            displayEmail,
             matchingMemberId:
               matchingMember?.id,
           }
@@ -47394,6 +47715,90 @@ function AdminPage({
         )
       },
     )
+
+
+    if (
+      updates.role !== undefined &&
+      sharedRealmMembers !== undefined
+    ) {
+      const normalizedEmail =
+        normalizeCohortAccessIdentity(
+          contact.email,
+        )
+
+      const normalizedName =
+        normalizeCohortAccessName(
+          contact.name,
+        )
+
+      const exactMatchingMember =
+        sharedRealmMembers.find(
+          (member) => {
+            const memberEmail =
+              normalizeCohortAccessIdentity(
+                member.email,
+              )
+
+            const memberUserId =
+              normalizeCohortAccessIdentity(
+                member.userId,
+              )
+
+            return (
+              memberEmail ===
+              normalizedEmail ||
+              memberUserId ===
+              normalizedEmail
+            )
+          },
+        )
+
+      const matchingMember =
+        exactMatchingMember ??
+        (
+          normalizedName.length === 0
+            ? undefined
+            : sharedRealmMembers.find(
+              (member) =>
+                normalizeCohortAccessName(
+                  member.name,
+                ) === normalizedName,
+            )
+        )
+
+      if (matchingMember !== undefined) {
+        const nextRoles =
+          updates.role === 'Viewer'
+            ? [
+              BETA_NU_COHORT_VIEWER_ROLE,
+            ]
+            : [
+              BETA_NU_COHORT_MEMBER_ROLE,
+            ]
+
+        void db.members
+          .update(
+            matchingMember.id,
+            {
+              roles: nextRoles,
+              permissions: {},
+            },
+          )
+          .then(() =>
+            db.cloud.sync(),
+          )
+          .catch((error: unknown) => {
+            console.error(
+              'Unable to update Cohort Access role.',
+              error,
+            )
+
+            setCohortInviteMessage(
+              'The Access Manager role was saved locally, but Dexie Cloud could not be updated. Retry the connection before relying on the new role.',
+            )
+          })
+      }
+    }
   }
 
   function addManualCohortAccessMember():
@@ -47544,7 +47949,7 @@ function AdminPage({
       return
     }
 
-    const selectedContacts =
+    const selectedRows =
       readyToInviteRows
         .filter(
           (row) =>
@@ -47552,13 +47957,9 @@ function AdminPage({
               row.contact.id,
             ),
         )
-        .map(
-          (row) =>
-            row.contact,
-        )
 
     if (
-      selectedContacts.length ===
+      selectedRows.length ===
       0
     ) {
       setCohortInviteMessage(
@@ -47571,12 +47972,12 @@ function AdminPage({
       window.confirm(
         (
           `Send Dexie Cloud invitations to ` +
-          `${selectedContacts.length} selected ` +
-          `cohort member${selectedContacts.length === 1
+          `${selectedRows.length} selected ` +
+          `cohort member${selectedRows.length === 1
             ? ''
             : 's'
           }?\n\n` +
-          `They will receive read-only access initially.`
+          `Each person will receive the access role shown in the table.`
         ),
       )
 
@@ -47644,11 +48045,11 @@ function AdminPage({
       const pendingInviteEmails =
         new Set<string>()
 
-      const contactsStillEligible =
-        selectedContacts.filter(
-          (contact) => {
+      const rowsStillEligible =
+        selectedRows.filter(
+          (row) => {
             const normalizedEmail =
-              contact.email
+              row.contact.email
                 .trim()
                 .toLowerCase()
 
@@ -47677,7 +48078,7 @@ function AdminPage({
         )
 
       if (
-        contactsStillEligible.length ===
+        rowsStillEligible.length ===
         0
       ) {
         setSelectedInviteContactIds(
@@ -47698,30 +48099,26 @@ function AdminPage({
         ],
         async () => {
           for (
-            const contact
-            of contactsStillEligible
+            const row
+            of rowsStillEligible
           ) {
-            const canEditMeetingRoles =
-              canUserEditCohortMeetingRoles(
-                contact.email,
-                contacts,
-                contactStatuses,
-              )
-
             await db.members.add({
               realmId:
                 BETA_NU_SHARED_REALM_ID,
               email:
-                contact.email.trim(),
+                row.contact.email.trim(),
               name:
-                contact.name,
+                row.contact.name,
               invite: true,
               roles:
-                canEditMeetingRoles
+                row.accessRole ===
+                  'Viewer'
                   ? [
-                    'cohort-member',
+                    BETA_NU_COHORT_VIEWER_ROLE,
                   ]
-                  : [],
+                  : [
+                    BETA_NU_COHORT_MEMBER_ROLE,
+                  ],
               permissions: {},
             })
 
@@ -48743,6 +49140,8 @@ function AdminPage({
                         accessRole,
                         accessStatus,
                         isTestAccount,
+                        displayEmail,
+                        matchingMemberId,
                       }) => (
                         <tr
                           key={
@@ -48945,8 +49344,10 @@ function AdminPage({
                           <td>
                             {
                               accessStatus ===
-                                'Owner'
-                                ? contact.email
+                                'Owner' ||
+                              matchingMemberId !==
+                                undefined
+                                ? displayEmail
                                 : (
                                   <input
                                     type="email"
@@ -49341,243 +49742,356 @@ function App() {
         return
       }
 
-      await db.cloud.sync({
+      const currentUserId =
+        normalizeCohortAccessIdentity(
+          db.cloud.currentUserId,
+        )
+
+      if (
+        currentUserId.length === 0 ||
+        currentUserId === 'unauthorized'
+      ) {
+        throw new Error(
+          'Dexie Cloud did not return an authenticated user.',
+        )
+      }
+
+      setIsCloudAccessReady(true)
+      setCloudAccessError('')
+
+      void db.cloud.sync({
         purpose: 'pull',
-        wait: true,
+        wait: false,
+      }).catch((error: unknown) => {
+        console.error(
+          'Unable to start the Dexie Cloud refresh.',
+          error,
+        )
       })
+
+      if (
+        currentUserId !==
+        BETA_NU_OWNER_USER_ID
+          .toLowerCase()
+      ) {
+        return
+      }
+
+      await db.roles.put({
+        realmId:
+          BETA_NU_SHARED_REALM_ID,
+        name:
+          BETA_NU_COHORT_MEMBER_ROLE,
+        permissions:
+          createCohortMemberPermissions(),
+      })
+
+      await db.roles.put({
+        realmId:
+          BETA_NU_SHARED_REALM_ID,
+        name:
+          BETA_NU_COHORT_VIEWER_ROLE,
+        permissions: {},
+      })
+
+      const [
+        sharedMembers,
+        sharedCohortContacts,
+      ] = await Promise.all([
+        db.members
+          .where('realmId')
+          .equals(
+            BETA_NU_SHARED_REALM_ID,
+          )
+          .toArray(),
+        db.cohortContacts
+          .where('realmId')
+          .equals(
+            BETA_NU_SHARED_REALM_ID,
+          )
+          .toArray(),
+      ])
 
       if (isCancelled) {
         return
       }
 
-      const currentUserId =
-        db.cloud.currentUserId
+      const manualAccessMembers =
+        readStoredAdminCohortAccessManualMembers()
 
-      setIsCloudAccessReady(true)
-      setCloudAccessError('')
+      const manualAccessById =
+        new Map(
+          manualAccessMembers.map(
+            (member) => [
+              member.id,
+              member,
+            ],
+          ),
+        )
 
-      if (
-        currentUserId !==
-        BETA_NU_OWNER_USER_ID
-      ) {
-        return
-      }
-
-      const cohortMemberRole =
-        await db.roles.get([
-          BETA_NU_SHARED_REALM_ID,
-          'cohort-member',
-        ])
-
-      if (
-        cohortMemberRole !==
-        undefined
-      ) {
-        await db.roles.put({
-          realmId:
-            BETA_NU_SHARED_REALM_ID,
-          name:
-            'cohort-member',
-          permissions:
-            createCohortMemberPermissions(),
-        })
-
-        await db.cloud.sync()
-      }
-
-      const sharedMembers =
-        await db.members
-          .where('realmId')
-          .equals(
-            BETA_NU_SHARED_REALM_ID,
+      function findManualAccessMember(
+        member: CohortAccessMemberIdentity,
+      ):
+        AdminCohortAccessManualMember | undefined {
+        const memberEmail =
+          normalizeCohortAccessIdentity(
+            member.email,
           )
-          .toArray()
 
-      const sharedCohortContacts =
-        await db.cohortContacts
-          .where('realmId')
-          .equals(
-            BETA_NU_SHARED_REALM_ID,
+        const memberUserId =
+          normalizeCohortAccessIdentity(
+            member.userId,
           )
-          .toArray()
 
-      const activeCohortEmails =
-        new Set(
-          sharedCohortContacts
-            .filter(
-              (contact) =>
-                !contact.isFormer &&
+        const exactIdentityMatch =
+          manualAccessMembers.find(
+            (manualMember) => {
+              const manualEmail =
+                normalizeCohortAccessIdentity(
+                  manualMember.email,
+                )
+
+              return (
+                manualEmail.length > 0 &&
                 (
-                  contact.isMentor ||
-                  contact.status ===
-                  'Active'
-                ),
-            )
-            .map(
-              (contact) =>
-                contact.email
-                  .trim()
-                  .toLowerCase(),
-            )
-            .filter(
-              (email) =>
-                email.length > 0,
-            ),
-        )
+                  manualEmail ===
+                  memberEmail ||
+                  manualEmail ===
+                  memberUserId
+                )
+              )
+            },
+          )
 
-      const broadAccessMembers =
-        sharedMembers.filter(
-          (member) =>
-            member.id !==
-            BETA_NU_OWNER_MEMBER_ID &&
-            member.userId !==
-            BETA_NU_OWNER_USER_ID &&
-            member.permissions
-              ?.manage === '*',
-        )
+        if (exactIdentityMatch !== undefined) {
+          return exactIdentityMatch
+        }
 
-      const cohortMembersNeedingRoleEditPermission =
-        sharedMembers.filter(
+        const memberName =
+          normalizeCohortAccessName(
+            member.name,
+          )
+
+        if (memberName.length === 0) {
+          return undefined
+        }
+
+        return manualAccessMembers.find(
+          (manualMember) =>
+            normalizeCohortAccessName(
+              manualMember.name,
+            ) === memberName,
+        )
+      }
+
+      function findSharedContact(
+        member: CohortAccessMemberIdentity,
+      ):
+        CloudCohortContactRecord | undefined {
+        const memberEmail =
+          normalizeCohortAccessIdentity(
+            member.email,
+          )
+
+        const memberUserId =
+          normalizeCohortAccessIdentity(
+            member.userId,
+          )
+
+        const exactIdentityMatch =
+          sharedCohortContacts.find(
+            (contact) => {
+              const contactEmail =
+                normalizeCohortAccessIdentity(
+                  contact.email,
+                )
+
+              return (
+                contactEmail.length > 0 &&
+                (
+                  contactEmail ===
+                  memberEmail ||
+                  contactEmail ===
+                  memberUserId
+                )
+              )
+            },
+          )
+
+        if (exactIdentityMatch !== undefined) {
+          return exactIdentityMatch
+        }
+
+        const memberName =
+          normalizeCohortAccessName(
+            member.name,
+          )
+
+        if (memberName.length === 0) {
+          return undefined
+        }
+
+        return sharedCohortContacts.find(
+          (contact) =>
+            normalizeCohortAccessName(
+              contact.name,
+            ) === memberName,
+        )
+      }
+
+      const membersNeedingAccessUpdate =
+        sharedMembers.flatMap(
           (member) => {
-            if (
-              member.id ===
-              BETA_NU_OWNER_MEMBER_ID ||
-              member.userId ===
-              BETA_NU_OWNER_USER_ID
-            ) {
-              return false
-            }
-
-            const memberEmail =
-              member.email
-                ?.trim()
-                .toLowerCase()
-
             const memberUserId =
-              member.userId
-                ?.trim()
-                .toLowerCase()
-
-            const isActiveCohortMember =
-              (
-                memberEmail !==
-                undefined &&
-                activeCohortEmails.has(
-                  memberEmail,
-                )
-              ) ||
-              (
-                memberUserId !==
-                undefined &&
-                activeCohortEmails.has(
-                  memberUserId,
-                )
+              normalizeCohortAccessIdentity(
+                member.userId,
               )
 
             if (
-              !isActiveCohortMember
+              member.id ===
+              BETA_NU_OWNER_MEMBER_ID ||
+              memberUserId ===
+              BETA_NU_OWNER_USER_ID
+                .toLowerCase()
             ) {
-              return false
+              return []
             }
 
-            const updatePermissions =
-              member.permissions
-                ?.update
+            const matchingContact =
+              findSharedContact(
+                member,
+              )
+
+            const manualAccessMember =
+              (
+                matchingContact === undefined
+                  ? undefined
+                  : manualAccessById.get(
+                    matchingContact.id,
+                  )
+              ) ??
+              findManualAccessMember(
+                member,
+              )
+
+            const contactIsActive =
+              matchingContact !== undefined &&
+              !matchingContact.isFormer &&
+              (
+                matchingContact.isMentor ||
+                matchingContact.status ===
+                'Active'
+              )
+
+            const isRecognizedAccessMember =
+              matchingContact !== undefined
+                ? contactIsActive
+                : manualAccessMember !==
+                  undefined
 
             if (
-              updatePermissions ===
-              undefined ||
-              updatePermissions === '*'
+              matchingContact === undefined &&
+              manualAccessMember === undefined
             ) {
-              return true
+              return []
             }
 
-            const currentPermissions =
-              updatePermissions[
-              'cohortMeetings'
-              ]
+            const hasPersistedViewerRole =
+              member.roles?.includes(
+                BETA_NU_COHORT_VIEWER_ROLE,
+              ) === true
 
-            return (
-              !Array.isArray(
-                currentPermissions,
-              ) ||
-              currentPermissions.length !==
-              COHORT_MEETING_ROLE_EDIT_FIELDS
-                .length ||
-              !COHORT_MEETING_ROLE_EDIT_FIELDS
-                .every(
-                  (field) =>
-                    currentPermissions.includes(
-                      field,
-                    ),
-                )
-            )
+            const accessRole =
+              manualAccessMember?.role ??
+              (
+                hasPersistedViewerRole
+                  ? 'Viewer'
+                  : matchingContact?.isMentor ===
+                    true
+                    ? 'Mentor'
+                    : 'Student'
+              )
+
+            const shouldHaveCohortRole =
+              isRecognizedAccessMember &&
+              accessRole !== 'Viewer'
+
+            const desiredRoles =
+              shouldHaveCohortRole
+                ? [
+                  BETA_NU_COHORT_MEMBER_ROLE,
+                ]
+                : [
+                  BETA_NU_COHORT_VIEWER_ROLE,
+                ]
+
+            const currentRoles =
+              member.roles ?? []
+
+            const rolesMatch =
+              currentRoles.length ===
+              desiredRoles.length &&
+              desiredRoles.every(
+                (role) =>
+                  currentRoles.includes(
+                    role,
+                  ),
+              )
+
+            const hasDirectPermissions =
+              member.permissions !==
+                undefined &&
+              Object.keys(
+                member.permissions,
+              ).length > 0
+
+            if (
+              rolesMatch &&
+              !hasDirectPermissions
+            ) {
+              return []
+            }
+
+            return [
+              {
+                memberId: member.id,
+                roles: desiredRoles,
+              },
+            ]
           },
         )
 
       if (
-        cohortMemberRole ===
-        undefined ||
-        broadAccessMembers.length >
-        0 ||
-        cohortMembersNeedingRoleEditPermission
-          .length > 0
+        membersNeedingAccessUpdate.length >
+        0
       ) {
         await db.transaction(
           'rw',
           [
-            db.roles,
             db.members,
           ],
           async () => {
-            if (
-              cohortMemberRole ===
-              undefined
-            ) {
-              await db.roles.put({
-                realmId:
-                  BETA_NU_SHARED_REALM_ID,
-                name:
-                  'cohort-member',
-                permissions:
-                  createCohortMemberPermissions(),
-              })
-            }
-
             for (
-              const member
-              of broadAccessMembers
+              const accessUpdate
+              of membersNeedingAccessUpdate
             ) {
               await db.members.update(
-                member.id,
+                accessUpdate.memberId,
                 {
-                  roles: [
-                    'cohort-member',
-                  ],
-                  permissions: {},
-                },
-              )
-            }
-
-            for (
-              const member
-              of cohortMembersNeedingRoleEditPermission
-            ) {
-              await db.members.update(
-                member.id,
-                {
-                  roles: [
-                    'cohort-member',
-                  ],
+                  roles:
+                    accessUpdate.roles,
                   permissions: {},
                 },
               )
             }
           },
         )
-
-        await db.cloud.sync()
       }
+
+      await db.cloud.sync({
+        purpose: 'pull',
+        wait: true,
+      })
     }
 
     void initializeCloudAccess()
@@ -49622,7 +50136,7 @@ function App() {
       try {
         await db.cloud.sync({
           purpose: 'pull',
-          wait: true,
+          wait: false,
         })
 
         if (!isCancelled) {
@@ -50794,6 +51308,12 @@ function App() {
         .contactStatuses,
     )
 
+  const currentCohortAccess =
+    useCurrentCohortAccess(
+      contacts,
+      contactStatuses,
+    )
+
   const [
     contactInactiveDates,
     setContactInactiveDates,
@@ -50994,17 +51514,19 @@ function App() {
     }
 
     const currentContact =
-      contacts.find(
-        (contact) =>
-          contact.email
-            .trim()
-            .toLowerCase() ===
-          normalizedCurrentUserId,
-      )
+      currentCohortAccess.contactId ===
+        null
+        ? undefined
+        : contacts.find(
+          (contact) =>
+            contact.id ===
+            currentCohortAccess.contactId,
+        )
 
     const initials =
       getCohortPresenceInitials(
         currentContact?.name ??
+        currentCohortAccess.contactName ??
         normalizedCurrentUserId,
       )
 
@@ -51128,6 +51650,8 @@ function App() {
     }
   }, [
     contacts,
+    currentCohortAccess.contactId,
+    currentCohortAccess.contactName,
     isCloudAccessReady,
     location.pathname,
   ])
@@ -52496,12 +53020,15 @@ function App() {
       return
     }
 
-    const currentUserId = db.cloud.currentUserId.trim().toLowerCase()
-    const isOwner = currentUserId === BETA_NU_OWNER_USER_ID.toLowerCase()
+    const isOwner =
+      currentCohortAccess.isOwner
+
     const isOwnActiveContact =
-      !existingContact.isMentor &&
-      contactStatuses[contactId] !== 'Inactive' &&
-      existingContact.email.trim().toLowerCase() === currentUserId
+      currentCohortAccess.isActiveMember &&
+      currentCohortAccess.contactId ===
+      contactId &&
+      contactStatuses[contactId] !==
+      'Inactive'
 
     if (!isOwner && !isOwnActiveContact) {
       window.alert('You can only edit your own Cohort Contacts information.')
@@ -52692,6 +53219,11 @@ function App() {
     meetingId: string,
     mark: CohortAttendanceMark,
   ): void {
+    if (
+      !currentCohortAccess.isActiveMember
+    ) {
+      return
+    }
 
     const attendanceKey =
       getAttendanceKey(
@@ -52699,17 +53231,51 @@ function App() {
         meetingId,
       )
 
-    const cloudRecord =
-      createCloudCohortAttendanceRecord(
-        contactId,
-        meetingId,
-        mark,
+    const currentUserId =
+      currentCohortAccess.currentUserId
+
+    if (currentUserId.length === 0) {
+      return
+    }
+
+    const existingCloudRecord =
+      cloudCohortAttendance?.find(
+        (record) =>
+          record.id ===
+          attendanceKey,
       )
 
     void (async (): Promise<void> => {
-      await db.cohortAttendance.put(
-        cloudRecord,
-      )
+      if (
+        existingCloudRecord ===
+        undefined
+      ) {
+        await db.cohortAttendance.add(
+          createCloudCohortAttendanceRecord(
+            contactId,
+            meetingId,
+            mark,
+            currentUserId,
+          ),
+        )
+      } else {
+        const updatedRecordCount =
+          await db.cohortAttendance
+            .update(
+              attendanceKey,
+              {
+                mark,
+              },
+            )
+
+        if (
+          updatedRecordCount === 0
+        ) {
+          throw new Error(
+            'Cohort Attendance record was not found.',
+          )
+        }
+      }
 
       setCohortAttendance(
         (currentAttendance) => ({
@@ -52736,16 +53302,8 @@ function App() {
     _dateId: string,
   ): boolean {
     void _dateId
-    const currentUserId =
-      db.cloud.currentUserId
-        .trim()
-        .toLowerCase()
 
-    if (
-      currentUserId ===
-      BETA_NU_OWNER_USER_ID
-        .toLowerCase()
-    ) {
+    if (currentCohortAccess.isOwner) {
       return true
     }
 
@@ -52756,11 +53314,10 @@ function App() {
       )
 
     return (
+      currentCohortAccess.isActiveMember &&
       contact !== null &&
-      contact.email
-        .trim()
-        .toLowerCase() ===
-      currentUserId
+      currentCohortAccess.contactId ===
+      contact.id
     )
   }
 
@@ -52780,28 +53337,24 @@ function App() {
     }
 
     const currentUserId =
-      db.cloud.currentUserId
-        .trim()
-        .toLowerCase()
+      currentCohortAccess.currentUserId
 
     const isAdmin =
-      currentUserId ===
-      BETA_NU_OWNER_USER_ID
-        .toLowerCase()
+      currentCohortAccess.isOwner
 
-    const recordOwner =
-      contact.email
-        .trim()
-        .toLowerCase()
+    const canEditOwnAvailability =
+      currentCohortAccess.isActiveMember &&
+      currentCohortAccess.contactId ===
+      contact.id
 
     if (
       !isAdmin &&
-      recordOwner !== currentUserId
+      !canEditOwnAvailability
     ) {
       return
     }
 
-    if (recordOwner.length === 0) {
+    if (currentUserId.length === 0) {
       return
     }
 
@@ -52828,7 +53381,7 @@ function App() {
               participantId,
               dateId,
               mark,
-              recordOwner,
+              currentUserId,
             ),
           )
       } else {
@@ -52869,24 +53422,37 @@ function App() {
     })
   }
 
-  function getSignedInResearchContact(): CohortContactRecord | undefined {
-    const userId = db.cloud.currentUserId.trim().toLowerCase()
-    return contacts.find((contact) =>
-      !contact.isMentor && contactStatuses[contact.id] !== 'Inactive' &&
-      contact.email.trim().toLowerCase() === userId,
+  function getSignedInResearchContact():
+    CohortContactRecord | undefined {
+    if (
+      !currentCohortAccess.isActiveMember ||
+      currentCohortAccess.contactId === null
+    ) {
+      return undefined
+    }
+
+    return contacts.find(
+      (contact) =>
+        contact.id ===
+        currentCohortAccess.contactId,
     )
   }
 
-  function canEditResearchRecord(record: CohortPurposeResearchRecord): boolean {
-    return db.cloud.currentUserId.trim().toLowerCase() ===
-      BETA_NU_OWNER_USER_ID.toLowerCase() ||
-      getSignedInResearchContact()?.name === record.memberName
+  function canEditResearchRecord(
+    record: CohortPurposeResearchRecord,
+  ): boolean {
+    return (
+      currentCohortAccess.isOwner ||
+      getSignedInResearchContact()?.name ===
+      record.memberName
+    )
   }
 
   function addPurposeResearchRecord(): void {
     const member = getSignedInResearchContact()
-    const isOwner = db.cloud.currentUserId.trim().toLowerCase() ===
-      BETA_NU_OWNER_USER_ID.toLowerCase()
+    const isOwner =
+      currentCohortAccess.isOwner
+
     if (!isOwner && member === undefined) return
     setPurposeResearchRecords((currentRecords) => [
       ...currentRecords,
@@ -52904,9 +53470,12 @@ function App() {
         )
 
       const member = getSignedInResearchContact()
-      const isOwner = db.cloud.currentUserId.trim().toLowerCase() ===
-        BETA_NU_OWNER_USER_ID.toLowerCase()
-      if (!isOwner && member === undefined) return currentRecords
+      const isOwner =
+        currentCohortAccess.isOwner
+
+      if (!isOwner && member === undefined) {
+        return currentRecords
+      }
       const newRecord = {
         ...createEmptyPurposeResearchRecord(),
         memberName: member?.name ?? '',
@@ -52950,9 +53519,10 @@ function App() {
     setPurposeResearchRecords((currentRecords) =>
       currentRecords.map((record) =>
         record.id === recordId && canEditResearchRecord(record) &&
-          (field !== 'memberName' ||
-           db.cloud.currentUserId.trim().toLowerCase() ===
-             BETA_NU_OWNER_USER_ID.toLowerCase())
+          (
+            field !== 'memberName' ||
+            currentCohortAccess.isOwner
+          )
           ? { ...record, [field]: value }
           : record,
       ),
@@ -53025,11 +53595,7 @@ function App() {
     value: string,
   ): void {
     if (
-      !canUserEditCohortMeetingRoles(
-        db.cloud.currentUserId,
-        contacts,
-        contactStatuses,
-      )
+      !currentCohortAccess.isActiveMember
     ) {
       return
     }
@@ -54736,78 +55302,81 @@ function App() {
         </div>
       </div>
 
-      <div
-        className={
-          `admin-access-edge table-edit-access-edge ` +
-          `${isTableEditAccessTrayOpen
-            ? 'admin-access-edge-open'
-            : ''
-          } ` +
-          `${isTableEditMode
-            ? 'table-edit-access-edge-active'
-            : ''
-          }`
-        }
-      >
-        <button
-          type="button"
-          className="admin-access-edge-trigger"
-          aria-label={
-            isTableEditAccessTrayOpen
-              ? 'Close table layout access'
-              : 'Open table layout access'
+      {currentCohortAccess.isOwner && (
+        <div
+          className={
+            `admin-access-edge table-edit-access-edge ` +
+            `${isTableEditAccessTrayOpen
+              ? 'admin-access-edge-open'
+              : ''
+            } ` +
+            `${isTableEditMode
+              ? 'table-edit-access-edge-active'
+              : ''
+            }`
           }
-          aria-expanded={
-            isTableEditAccessTrayOpen
-          }
-          onClick={() => {
-            setIsAdminAccessTrayOpen(
-              false,
-            )
-
-            setIsTableEditAccessTrayOpen(
-              (currentValue) =>
-                !currentValue,
-            )
-          }}
-        />
-
-        <div className="admin-access-edge-drawer">
+        >
           <button
             type="button"
-            className={
-              isTableEditMode
-                ? 'sidebar-admin-torch table-edit-edge-button table-edit-edge-button-active'
-                : 'sidebar-admin-torch table-edit-edge-button'
-            }
+            className="admin-access-edge-trigger"
             aria-label={
-              isTableEditMode
-                ? 'Finish editing table layouts'
-                : 'Edit table layouts'
+              isTableEditAccessTrayOpen
+                ? 'Close table layout access'
+                : 'Open table layout access'
             }
-            title={
-              isTableEditMode
-                ? 'Finish Table Layout Editing'
-                : 'Edit Table Layouts'
-            }
-            aria-pressed={
-              isTableEditMode
+            aria-expanded={
+              isTableEditAccessTrayOpen
             }
             onClick={() => {
-              setIsTableEditMode(
-                (currentValue) =>
-                  !currentValue,
+              setIsAdminAccessTrayOpen(
+                false,
               )
 
               setIsTableEditAccessTrayOpen(
-                false,
+                (currentValue) =>
+                  !currentValue,
               )
             }}
-          >
-            ⚙
-          </button>
+          />
+
+          <div className="admin-access-edge-drawer">
+            <button
+              type="button"
+              className={
+                isTableEditMode
+                  ? 'sidebar-admin-torch table-edit-edge-button table-edit-edge-button-active'
+                  : 'sidebar-admin-torch table-edit-edge-button'
+              }
+              aria-label={
+                isTableEditMode
+                  ? 'Finish editing table layouts'
+                  : 'Edit table layouts'
+              }
+              title={
+                isTableEditMode
+                  ? 'Finish Table Layout Editing'
+                  : 'Edit Table Layouts'
+              }
+              aria-pressed={
+                isTableEditMode
+              }
+              onClick={() => {
+                setIsTableEditMode(
+                  (currentValue) =>
+                    !currentValue,
+                )
+
+                setIsTableEditAccessTrayOpen(
+                  false,
+                )
+              }}
+            >
+              ⚙
+            </button>
+          </div>
         </div>
-      </div>
+
+      )}
 
       {isAdminLoginOpen ? (
         <div
@@ -54903,28 +55472,24 @@ function App() {
 
       <div className="app-main">
         <main className="page-content">
-          {(!isCloudAccessReady || cloudAccessError.length > 0) && (
+          {cloudAccessError.length > 0 && (
             <div
               className="cohort-cloud-notice"
-              role={cloudAccessError.length > 0 ? 'alert' : 'status'}
+              role="alert"
             >
               <span>
-                {cloudAccessError.length > 0
-                  ? cloudAccessError
-                  : 'Connecting to shared cohort data. Editing may be unavailable until synchronization completes.'}
+                {cloudAccessError}
               </span>
-              {cloudAccessError.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsCloudAccessReady(false)
-                    setCloudAccessError('')
-                    setCloudRetryVersion((current) => current + 1)
-                  }}
-                >
-                  Retry connection
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setIsCloudAccessReady(false)
+                  setCloudAccessError('')
+                  setCloudRetryVersion((current) => current + 1)
+                }}
+              >
+                Retry connection
+              </button>
             </div>
           )}
           {isCloudAccessReady &&
@@ -55049,6 +55614,9 @@ function App() {
                 <FacilitatorPlannerPage
                   meetings={cohortMeetings}
                   contacts={contacts}
+                  contactStatuses={
+                    contactStatuses
+                  }
                 />
               }
             />
@@ -55063,7 +55631,10 @@ function App() {
                   }
                   meetings={cohortMeetings}
                   attendance={cohortAttendance}
-                  isEditable={true}
+                  isEditable={
+                    currentCohortAccess
+                      .isActiveMember
+                  }
                   onUpdateAttendance={updateCohortAttendance}
                 />
               }
@@ -55084,8 +55655,14 @@ function App() {
               element={
                 <CohortPurposeResearchPage
                   contacts={contacts}
+                  contactStatuses={
+                    contactStatuses
+                  }
                   records={purposeResearchRecords}
-                  isEditable={true}
+                  isEditable={
+                    currentCohortAccess
+                      .isActiveMember
+                  }
                   onAddRecord={addPurposeResearchRecord}
                   onInsertRecordAfter={
                     insertPurposeResearchRecordAfter
@@ -55157,7 +55734,12 @@ function App() {
             <Route
               path="/shared-files"
               element={
-                <CohortSharedFilesPage />
+                <CohortSharedFilesPage
+                  contacts={contacts}
+                  contactStatuses={
+                    contactStatuses
+                  }
+                />
               }
             />
 
