@@ -47205,9 +47205,14 @@ function AdminPage({
       null,
     )
 
+  const currentCohortAccess =
+    useCurrentCohortAccess(
+      contacts,
+      contactStatuses,
+    )
+
   const isCohortAccessOwner =
-    db.cloud.currentUserId ===
-    BETA_NU_OWNER_USER_ID
+    currentCohortAccess.isOwner
 
   const sharedRealmMembers =
     useLiveQuery(
