@@ -50182,8 +50182,6 @@ function App() {
         )
       }
 
-      setIsCloudAccessReady(false)
-
       await db.cloud.sync({
         purpose: 'pull',
         wait: true,
@@ -50193,13 +50191,14 @@ function App() {
         return
       }
 
+      setCloudAccessError('')
+      setIsCloudAccessReady(true)
+
       if (
         currentUserId !==
         BETA_NU_OWNER_USER_ID
           .toLowerCase()
       ) {
-        setCloudAccessError('')
-        setIsCloudAccessReady(true)
         return
       }
 
@@ -50523,7 +50522,6 @@ function App() {
 
       if (!isCancelled) {
         setCloudAccessError('')
-        setIsCloudAccessReady(true)
       }
     }
 
@@ -50535,9 +50533,8 @@ function App() {
         )
 
         if (!isCancelled) {
-          setIsCloudAccessReady(false)
           setCloudAccessError(
-            'Shared data could not be loaded. Check your internet connection and sign-in account, then retry.',
+            'Some Dexie Cloud access maintenance could not be completed. Existing synchronized data remains available.',
           )
         }
       })
